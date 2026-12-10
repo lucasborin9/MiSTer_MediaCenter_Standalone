@@ -1,13 +1,8 @@
 {
   "v": 1,
   "db_id": "mister_mediacenter_standalone",
-  "timestamp": 1796943920,
+  "timestamp": 1796943945,
   "files": {
-    ".git": {
-      "hash": "2bb65cc2eb1bce2627b7dc60e06370b0",
-      "size": 101,
-      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/.git"
-    },
     "MMC_Core/mediacenter_core": {
       "hash": "e4dc8cdf2245b1d2a2a34d0eb125df7b",
       "size": 4990212,
