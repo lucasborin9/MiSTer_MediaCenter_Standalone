@@ -92,7 +92,7 @@ jobs:
             Scripts/Update_Mister_Media_Center.sh
 
       # The same player for MMC_Core (the normal core on the official Main):
-      # mediacenter_core and its helper go to /media/fat/linux/
+      # mediacenter_core and its helper go to /media/fat/MMC_Core/
       - name: Build MediaCenter player for MMC_Core
         run: make mediacenter_core FFMPEG="$PWD/ffmpeg-arm" DVDNAV="$PWD/dvdnav-arm" XMP="$PWD/xmp-arm" MC_BUILD="${{ github.run_number }}"
 

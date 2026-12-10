@@ -1,37 +1,36 @@
-<p align="center"><img src="https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter/main/docs/mmc.png" alt="MiSTer Media Center" width="720"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/main/docs/mmc.png" alt="MiSTer Media Center" width="720"></p>
 
 > Developed with the help of AI (Anthropic's Claude).
 
-**MiSTer MediaCenter 4.6.4** is the first release of this fork of [MiSTer MediaCenter](https://github.com/bonna79/MiSTer_MediaCenter) 4.6.3 by **bonna79**, who created the player, the 15 kHz output and the H.264 accelerator. It plays DVD-Video, Video CD, Super Video CD, DivX/Xvid/MP4/MKV video and music from disc, SD, USB, network and Jellyfin, on HDMI and on 15 kHz CRTs.
+**MMC_Core 1.0** is the first release of MiSTer MediaCenter Standalone: [MiSTer MediaCenter](https://github.com/lucasborin9/MiSTer_MediaCenter) as a normal core in `_Utility`, running on the **official MiSTer Main** and updated by **Update All**.
 
-**What's new in this fork:**
+**What's in it:**
 
-- **S-Video and composite CRTs.** A second menu core, `menu_mediacenter_yc.rbf`, sends the 15 kHz picture as Y/C or composite. The Main picks it by itself when `MiSTer.ini` has `vga_mode=svideo` or `vga_mode=cvbs`; any other value loads the RGB core as before.
-- **English first, plus Brazilian Portuguese.** Menus, scripts and DVD audio/subtitles default to English. Italian, Spanish, French, German, Japanese, Simplified Chinese and Brazilian Portuguese are a choice in Settings.
-- **New controls.** A and Start play and pause; B hides the on-screen controls, then asks before going back; X exits; Y changes subtitles (disc menu on DVDs); ZL/ZR jump to the previous or next file; the next video in a folder starts by itself; leaving MMC asks for confirmation. Settings → Controller layout shows the button letters of a Switch (default) or an Xbox pad; the buttons themselves never move.
-- **Main updated** to the official MiSTer Main of 6 December 2026 (release 20261203 plus later fixes).
-- **Updates from this fork.** `Update_Mister_Media_Center.sh` now downloads this fork's releases.
+- **One core for every output:** SCART RGB, S-Video, composite, and HDMI. HDMI carries the same SD signal as the CRT, like a DVD player: 480i/576i, or 480p/576p with Output → 31 kHz.
+- **Settings and CRT Adjust in the core's Home menu**, applied live (also during a video) and saved by themselves to `mediacenter.ini`, shared with MiSTer MediaCenter. On number entries A or R add one, L takes one away.
+- **Discs play by themselves** while MMC_Core is running (`MC_CORE_DISC=0` turns this off).
+- **DVD menus:** B goes back one menu; the progress bar stays hidden over the menu.
+- **ZL/ZR** for the previous/next file (map them once in the core's controller setup).
+- Without the HDMI scaler, the FPGA is 86% full instead of 94%.
 
-**Installing:** extract `MiSTer_MediaCenter.zip` to the root of the SD card (`/media/fat`), or run `Update_Mister_Media_Center.sh` from Scripts. **Restart the MiSTer afterwards**, because the Main and the cores change.
+**Installing**
+
+1. Either add this to the end of `/media/fat/downloader.ini` and run Update All:
+   ```ini
+   [mister_mediacenter_standalone]
+   db_url = https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/db.json
+   ```
+   or extract `MMC_Core.zip` to the root of the SD card (`/media/fat`).
+2. Run **Scripts → MMC_Core_setup** once. It adds the helper to `linux/user-startup.sh` and `[MMCCORE] direct_video=1` to `MiSTer.ini`, which Update All may not change. It also moves files from the test builds out of `linux/`.
+3. Load **_Utility → MMC_Core**.
 
 | File | On the SD card |
 | --- | --- |
-| `MiSTer_MediaCenter` | `/media/fat/` |
-| `mediacenter`, `menu_mediacenter.rbf`, `menu_mediacenter_yc.rbf` | `/media/fat/linux/` |
-| `Mister_Media_Center.sh`, `Update_Mister_Media_Center.sh` | `/media/fat/Scripts/` |
-| `Mister_Media_Center.mgl` | `/media/fat/_Utility/` |
+| `MMC_Core_20261210.rbf` | `/media/fat/_Utility/` |
+| `mediacenter_core`, `mmc_core_helper.sh` | `/media/fat/MMC_Core/` |
+| `MMC_Core_setup.sh` | `/media/fat/Scripts/` |
 | `libdvdcss.so.2` | `/media/fat/dvdcss/` |
-| `MMC_MiSTer_ini.txt` | `/media/fat/` (lines to copy into `MiSTer.ini`) |
 
-For an S-Video or composite CRT, add to `[MiSTer]` in `MiSTer.ini`:
+**Not included:** HD over HDMI, and game discs (Physical Disc). For those, use MiSTer MediaCenter.
 
-```ini
-vga_mode=svideo      ; or cvbs
-ntsc_mode=0          ; 0 NTSC, 1 PAL-60, 2 PAL-M
-```
-
-The RGB core is byte for byte the one of 4.6.3. The startup picture still reads "Ver. 4.6.3".
-
-Tested on a real MiSTer with a CRT over S-Video: the Y/C core, the new controls and the exit question.
-
-Full setup, settings and controls: [README](https://github.com/lucasborin9/MiSTer_MediaCenter#readme).
+Tested on a real MiSTer. Full details: [README](https://github.com/lucasborin9/MiSTer_MediaCenter_Standalone#readme).

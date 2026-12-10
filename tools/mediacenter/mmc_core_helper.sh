@@ -1,16 +1,17 @@
 #!/bin/bash
 # MiSTer MediaCenter Standalone: starts the player when the MMC_Core core is
 # loaded (from _Utility, by the official Main) and stops it when another core
-# is loaded. Copy to /media/fat/linux/mmc_core_helper.sh and add this line to
-# /media/fat/linux/user-startup.sh:
+# is loaded. It lives in /media/fat/MMC_Core/ with the player (Update All may
+# not write to linux/). Scripts/MMC_Core_setup.sh adds this line to
+# /media/fat/linux/user-startup.sh so it runs from boot:
 #
-#   /media/fat/linux/mmc_core_helper.sh &
+#   /media/fat/MMC_Core/mmc_core_helper.sh &
 #
 # The official Main writes the name of the loaded core to /tmp/CORENAME
 # (MMCCORE for MMC_Core, MENU for the menu). Log: /tmp/mmc_core_helper.log,
 # the player's: /tmp/mmc_core.log.
 
-BIN=/media/fat/linux/mediacenter_core
+BIN=/media/fat/MMC_Core/mediacenter_core
 LOG=/tmp/mmc_core_helper.log
 NAME=MMCCORE
 
@@ -22,7 +23,7 @@ fi
 
 log() { echo "$(date +%s) $*" >>"$LOG"; }
 
-cd /media/fat/linux 2>/dev/null || cd /
+cd /media/fat/MMC_Core 2>/dev/null || cd /
 
 pid=
 log "helper started (pid $$)"
