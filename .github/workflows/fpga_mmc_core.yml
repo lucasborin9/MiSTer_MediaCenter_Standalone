@@ -1,0 +1,67 @@
+name: MMC_Core (standalone core) - fitter seeds
+
+# Compiles the mmc_core revision (fpga/menu/mmc_core.qsf: MMC as a normal
+# core, loaded by the official Main from _Utility) with several fitter seeds
+# side by side, prints the fit summary and the worst setup slack of each
+# clock, and keeps each seed's rbf as MMC_Core_<date>.rbf. Choose a seed whose
+# slacks are all positive at 100 and -40 °C and write it into mmc_core.qsf.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/fpga_mmc_core.yml'
+      - 'fpga/menu/mmc_core*'
+      - 'fpga/menu/rtl/**'
+      - 'fpga/menu/sys/**'
+      - 'fpga/menu/menu.sdc'
+      - 'accel/rtl/**'
+      - 'accel/parse/rtl/**'
+
+jobs:
+  seed:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile mmc_core with Quartus, seed ${{ matrix.seed }}
+        run: |
+          sed -i 's/^set_global_assignment -name SEED .*/set_global_assignment -name SEED ${{ matrix.seed }}/' fpga/menu/mmc_core.qsf
+          grep -n "SEED\|VERILOG_MACRO" fpga/menu/mmc_core.qsf
+          cat > fpga/menu/slack_mmc.tcl <<'TCL'
+          project_open menu -revision mmc_core
+          create_timing_netlist
+          read_sdc
+          update_timing_netlist
+          foreach t {100 -40} {
+          	set_operating_conditions -model slow -temperature $t -voltage 1100
+          	update_timing_netlist
+          	foreach_in_collection c [all_clocks] {
+          		set n [get_clock_info -name $c]
+          		foreach_in_collection p [get_timing_paths -setup -to_clock $c -npaths 1] {
+          			puts [format "SLACK seed=${::env(SEED)} temp=%s %8.3f %s" $t [get_path_info $p -slack] $n]
+          		}
+          		foreach_in_collection p [get_timing_paths -hold -to_clock $c -npaths 1] {
+          			puts [format "HOLD  seed=${::env(SEED)} temp=%s %8.3f %s" $t [get_path_info $p -slack] $n]
+          		}
+          	}
+          }
+          delete_timing_netlist
+          project_close
+          TCL
+          docker run --rm -v "$PWD:/build" -w /build/fpga/menu theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sh --flow compile menu -c mmc_core > compile.log 2>&1 || { grep -i "error" compile.log | head -40; tail -50 compile.log; exit 1; }
+          cat fpga/menu/output_files/mmc_core.fit.summary
+          docker run --rm -e SEED=${{ matrix.seed }} -v "$PWD:/build" -w /build/fpga/menu theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sta -t slack_mmc.tcl 2>&1 | grep "^SLACK\|^HOLD" | sort -k4 -n
+          d=$(date +%Y%m%d)
+          cp fpga/menu/output_files/mmc_core.rbf MMC_Core_${d}.rbf
+          cat fpga/menu/build_id.v; echo; md5sum MMC_Core_${d}.rbf
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmc_core_rbf_seed${{ matrix.seed }}
+          path: MMC_Core_*.rbf

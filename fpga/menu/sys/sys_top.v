@@ -1740,7 +1740,7 @@ wire uart_txd;
 wire osd_status;
 
 wire        fb_en;
-wire  [4:0] fb_fmt;
+wire  [5:0] fb_fmt; // [5]: YUV 4:2:2, only with MISTER_FB_YUV (MMC_Core)
 wire [11:0] fb_width;
 wire [11:0] fb_height;
 wire [31:0] fb_base;

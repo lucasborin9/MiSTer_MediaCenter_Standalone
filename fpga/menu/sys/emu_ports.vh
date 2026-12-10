@@ -55,7 +55,12 @@ input  [13:0] LFB_STRIDE,
 //
 // FB_STRIDE either 0 (rounded to 256 bytes) or multiple of pixel size (in bytes)
 output        FB_EN,
+`ifdef MISTER_FB_YUV
+//    [5]   : 1=YUV 4:2:2 (16 bits, bytes Y0 U Y1 V; [2:0]=100), MiSTer MediaCenter
+output  [5:0] FB_FORMAT,
+`else
 output  [4:0] FB_FORMAT,
+`endif
 output [11:0] FB_WIDTH,
 output [11:0] FB_HEIGHT,
 output [31:0] FB_BASE,

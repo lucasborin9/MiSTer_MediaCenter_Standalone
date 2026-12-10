@@ -1,0 +1,415 @@
+//============================================================================
+//
+//  MiSTer MediaCenter Standalone: MMC as a normal core (MMC_Core), loaded by
+//  the official MiSTer Main from _Utility. Built from the menu core (menu.sv)
+//  as the revision mmc_core of this project (mmc_core.qsf).
+//
+//  Copyright (C) 2017-2020 Sorgelig (menu core)
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 2 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program; if not, write to the Free Software Foundation, Inc.,
+//  51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+//
+//============================================================================
+//
+// Differences from the menu core:
+// - a normal core: no MENU_CORE, its own name (MMCCORE) and joystick buttons;
+// - no SDRAM size check, no DDR clearing, no MT32-pi/MIDI;
+// - HDMI through the core's own frame buffer outputs (MISTER_FB): the scaler
+//   reads the player's pages straight from DDR, as with the menu core.
+//
+// FIT TRIAL (step 1): the frame buffer and the picture settings still come
+// from the Main's registers (status, LFB_*) as in the menu core, so that
+// nothing is optimised away. Step 2 replaces them with the control block in
+// DDR written by the player (mc_ctl).
+
+module emu
+(
+	`include "sys/emu_ports.vh"
+);
+
+assign ADC_BUS  = 'Z;
+assign {UART_RTS, UART_TXD, UART_DTR} = 0;
+assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
+assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+assign USER_OUT = '1;
+
+assign DDRAM_CLK = clk_sys;
+assign CE_PIXEL  = ce_pix;
+
+assign VGA_SL = 0;
+assign VGA_F1 = field;
+assign VGA_SCALER= 0;
+assign VGA_DISABLE = 0;
+
+assign AUDIO_L = 0;
+assign AUDIO_R = 0;
+assign AUDIO_S = 1;
+assign AUDIO_MIX = 0;
+assign HDMI_FREEZE = 0;
+assign HDMI_BLACKOUT = 0;
+assign HDMI_BOB_DEINT = 0;
+
+assign LED_DISK  = 0;
+assign LED_POWER = 0;
+assign LED_USER  = 0;
+assign BUTTONS   = 0;
+
+`include "build_id.v"
+localparam CONF_STR = {
+	"MMCCORE;;",
+	"-;",
+	"J1,A,B,X,Y,L,R,Select,Start;",
+	"V,v",`BUILD_DATE
+};
+
+wire forced_scandoubler;
+wire [127:0] status;
+wire  [31:0] joystick_0;
+wire  [10:0] ps2_key;
+
+hps_io #(.CONF_STR(CONF_STR)) hps_io
+(
+	.clk_sys(clk_sys),
+	.HPS_BUS(HPS_BUS),
+	.forced_scandoubler(forced_scandoubler),
+	.joystick_0(joystick_0),
+	.ps2_key(ps2_key),
+	.status(status)
+);
+
+////////////////////   CLOCKS   ///////////////////
+wire locked, clk_sys;
+pll pll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(clk_sys),
+	.outclk_1(CLK_VIDEO),
+	.locked(locked)
+);
+
+// the accelerator's own clock (mc_acc), as in the menu core (FPGA_CLK3_50,
+// placed at FRACTIONALPLL_X0_Y56, away from pll_hdmi)
+wire clk_acc, clk_par;
+pll_acc pll_acc
+(
+	.refclk(CLK_50M_2),
+	.rst(0),
+	.outclk_0(clk_acc),
+	.outclk_1(clk_par),
+	.locked()
+);
+
+/////////////////////   PICTURE SETTINGS   ///////////////////
+// Step 1: from the Main's registers, as in the menu core (see the top).
+
+wire        FB        = status[5];
+wire        WIDE      = status[9];
+wire  [9:0] RATIO     = status[45:36];
+wire        PILLAR    = status[46];
+wire        CROP      = status[47];
+wire        FIELDS    = status[10];
+wire signed [4:0] ADJ_HSIZE = status[15:11];
+wire signed [5:0] ADJ_HPOS  = status[21:16];
+wire signed [4:0] ADJ_VSIZE = status[26:22];
+wire signed [4:0] ADJ_VPOS  = status[31:27];
+wire  [2:0] CRT_MODE  = status[34:32];
+wire        VFILTER   = status[35];
+wire        MENU_PAL  = status[4];
+
+wire  [5:0] fbc_fmt    = LFB_FMT;
+wire [31:0] fbc_base   = LFB_BASE;
+wire [11:0] fbc_width  = LFB_WIDTH;
+wire [11:0] fbc_height = LFB_HEIGHT;
+wire [13:0] fbc_stride = LFB_STRIDE;
+// picture aspect for the HDMI scaler (0: the whole screen)
+wire [11:0] fbc_arx    = 0;
+wire [11:0] fbc_ary    = 0;
+
+/////////////////////   HDMI: the core's frame buffer   ///////////////////
+
+assign FB_EN          = FB;
+assign FB_FORMAT      = fbc_fmt;
+assign FB_WIDTH       = fbc_width;
+assign FB_HEIGHT      = fbc_height;
+assign FB_BASE        = fbc_base;
+assign FB_STRIDE      = fbc_stride;
+assign FB_FORCE_BLANK = 0;
+assign VIDEO_ARX      = {1'b0, fbc_arx};
+assign VIDEO_ARY      = {1'b0, fbc_ary};
+
+/////////////////////   DDR   ///////////////////
+// mc_out (the 15 kHz output) shares the DDR port with mc_zc (zero-copy) and
+// mc_acc (the accelerator), mc_out first. No clearing master here, so the
+// bus belongs to them whenever the frame buffer is on.
+
+reg fb_own = 0;
+wire bus_idle;
+always @(posedge clk_sys) begin
+	reg fb_req;
+
+	fb_req <= FB;
+	if(fb_req) fb_own <= 1;
+	else if(bus_idle) fb_own <= 0;
+end
+
+wire [28:0] fb_addr, zc_addr, acc_addr, bus_addr;
+wire  [7:0] fb_burst, zc_burst, acc_burst, bus_burst;
+wire [63:0] zc_din, acc_din, bus_din;
+wire        fb_rd, fb_idle;
+wire        zc_rd, zc_we, zc_want, zc_idle, zc_grant, zc_ready;
+wire        acc_rd, acc_we, acc_want, acc_idle, acc_grant, acc_ready;
+wire        fb_grant, fb_ready, bus_rd, bus_we;
+
+mc_zc mc_zc
+(
+	.clk(clk_sys),
+	.enable(fb_own & FB),
+	.ddr_addr(zc_addr),
+	.ddr_burst(zc_burst),
+	.ddr_rd(zc_rd),
+	.ddr_we(zc_we),
+	.ddr_din(zc_din),
+	.ddr_busy(DDRAM_BUSY),
+	.ddr_dout(DDRAM_DOUT),
+	.ddr_dout_ready(zc_ready),
+	.grant(zc_grant),
+	.want(zc_want),
+	.idle(zc_idle)
+);
+
+mc_acc mc_acc
+(
+	.clk(clk_acc),
+	.clk_par(clk_par),
+	.clk_bus(clk_sys),
+	.enable(fb_own & FB),
+	.ddr_addr(acc_addr),
+	.ddr_burst(acc_burst),
+	.ddr_rd(acc_rd),
+	.ddr_we(acc_we),
+	.ddr_din(acc_din),
+	.ddr_busy(DDRAM_BUSY),
+	.ddr_dout(DDRAM_DOUT),
+	.ddr_dout_ready(acc_ready),
+	.grant(acc_grant & FB),
+	.want(acc_want),
+	.idle(acc_idle)
+);
+
+mc_bus mc_bus
+(
+	.clk(clk_sys),
+	.own(fb_own),
+	.m_addr(fb_addr),
+	.m_burst(fb_burst),
+	.m_rd(fb_rd),
+	.m_idle(fb_idle),
+	.m_grant(fb_grant),
+	.m_ready(fb_ready),
+	.z_addr(zc_addr),
+	.z_burst(zc_burst),
+	.z_rd(zc_rd),
+	.z_we(zc_we),
+	.z_din(zc_din),
+	.z_want(zc_want),
+	.z_idle(zc_idle),
+	.z_grant(zc_grant),
+	.z_ready(zc_ready),
+	.a_addr(acc_addr),
+	.a_burst(acc_burst),
+	.a_rd(acc_rd),
+	.a_we(acc_we),
+	.a_din(acc_din),
+	.a_want(acc_want & FB),
+	.a_idle(acc_idle),
+	.a_grant(acc_grant),
+	.a_ready(acc_ready),
+	.busy(DDRAM_BUSY),
+	.ready(DDRAM_DOUT_READY),
+	.addr(bus_addr),
+	.burst(bus_burst),
+	.rd(bus_rd),
+	.we(bus_we),
+	.din(bus_din),
+	.idle(bus_idle)
+);
+
+assign DDRAM_ADDR     = bus_addr;
+assign DDRAM_BURSTCNT = bus_burst;
+assign DDRAM_RD       = bus_rd;
+assign DDRAM_WE       = bus_we;
+assign DDRAM_BE       = 8'hFF;
+assign DDRAM_DIN      = bus_din;
+
+/////////////////////   VIDEO (15 kHz output)   ///////////////////
+// The menu core's video timing and mc_out, unchanged (see menu.sv).
+
+localparam lfsr_n = 63;
+
+reg  PAL = 0, ILACE = 0, SCALED = 0;
+wire fb_ok = FB && (fbc_fmt[2:0] == 3'b110 || (fbc_fmt[5] && fbc_fmt[2:0] == 3'b100)) && fbc_width && fbc_height;
+wire force_mode = fb_ok && !forced_scandoubler && CRT_MODE >= 3'd1 && CRT_MODE <= 3'd4;
+wire std_pal = (fbc_height == 576 || fbc_height == 288) ? 1'b1 :
+               (fbc_height == 480 || fbc_height == 240) ? 1'b0 : MENU_PAL;
+wire next_pal = force_mode ? (CRT_MODE <= 3'd2) : fb_ok ? std_pal : MENU_PAL;
+wire [11:0] next_lines = next_pal ? (forced_scandoubler ? 12'd576 : 12'd288) : (forced_scandoubler ? 12'd480 : 12'd240);
+wire next_scaled = fb_ok && (force_mode || fbc_width > 720 || fbc_height > next_lines);
+wire next_ilace = force_mode ? (CRT_MODE == 3'd1 || CRT_MODE == 3'd3)
+                             : next_scaled && !forced_scandoubler && fbc_height >= 400;
+
+reg   [9:0] hc;
+reg   [9:0] vc;
+reg   [9:0] vvc;
+reg         field = 0;
+
+reg  [lfsr_n:0] rnd_reg;
+wire [lfsr_n:0] rnd;
+
+wire  [5:0] rnd_c = {rnd_reg[0],rnd_reg[1],rnd_reg[2],rnd_reg[2],rnd_reg[2],rnd_reg[2]};
+
+lfsr #(lfsr_n) random(rnd);
+
+wire [9:0] last_line = PAL ? (forced_scandoubler ? 10'd623 : (ILACE & ~field) ? 10'd312 : 10'd311)
+                           : (forced_scandoubler ? 10'd523 : (ILACE & ~field) ? 10'd262 : 10'd261);
+wire [9:0] last_pix  = PAL ? 10'd863 : 10'd857;
+wire [9:0] hs_start  = PAL ? 10'd732 : 10'd736;
+
+reg ce_pix;
+always @(posedge CLK_VIDEO) begin
+	if(forced_scandoubler) ce_pix <= 1;
+		else ce_pix <= ~ce_pix;
+
+	if(ce_pix) begin
+		if(hc == last_pix) begin
+			hc <= 0;
+			if(vc == last_line) begin
+				vc <= 0;
+				vvc <= vvc + 9'd6;
+				if(!ILACE || field) begin
+					PAL    <= next_pal;
+					ILACE  <= next_ilace;
+					SCALED <= next_scaled;
+					field  <= 0;
+				end
+				else field <= 1;
+			end else begin
+				vc <= vc + 1'd1;
+			end
+		end else begin
+			hc <= hc + 1'd1;
+		end
+
+		rnd_reg <= rnd;
+	end
+end
+
+reg HBlank;
+reg HSync;
+reg VBlank;
+reg VSync;
+
+wire [9:0] vs_hc = (ILACE & field) ? (PAL ? 10'd300 : 10'd307) : hs_start;
+
+always @(posedge CLK_VIDEO) begin
+	if (hc == 720) HBlank <= 1;
+		else if (hc == 0) HBlank <= 0;
+
+	if (hc == vs_hc) begin
+		if(PAL) begin
+			if(vc == (forced_scandoubler ? 582 : 291)) VSync <= 1;
+				else if (vc == (forced_scandoubler ? 588 : 294)) VSync <= 0;
+		end
+		else begin
+			if(vc == (forced_scandoubler ? 486 : 243)) VSync <= 1;
+				else if (vc == (forced_scandoubler ? 492 : 246)) VSync <= 0;
+		end
+	end
+
+	if (hc == hs_start) begin
+		HSync <= 1;
+		if(PAL) begin
+			if(vc == (forced_scandoubler ? 575 : 287)) VBlank <= 1;
+				else if (vc == last_line) VBlank <= 0;
+		end
+		else begin
+			if(vc == (forced_scandoubler ? 479 : 239)) VBlank <= 1;
+				else if (vc == last_line) VBlank <= 0;
+		end
+	end
+
+	if (hc == hs_start + 10'd64) HSync <= 0;
+end
+
+reg  [7:0] cos_out;
+wire [5:0] cos_g = cos_out[7:3]+6'd32;
+cos cos(vvc + {vc>>forced_scandoubler, 2'b00}, cos_out);
+
+wire [7:0] comp_v = (cos_g >= rnd_c) ? {cos_g - rnd_c, 2'b00} : 8'd0;
+
+wire [23:0] fb_rgb;
+wire        fb_active;
+
+mc_out mc_out
+(
+	.clk_sys(clk_sys),
+	.ddr_grant(fb_grant),
+	.ddr_addr(fb_addr),
+	.ddr_burst(fb_burst),
+	.ddr_rd(fb_rd),
+	.ddr_busy(DDRAM_BUSY),
+	.ddr_dout(DDRAM_DOUT),
+	.ddr_dout_ready(fb_ready),
+	.ddr_idle(fb_idle),
+
+	.fb_fmt(fbc_fmt),
+	.fb_base(fbc_base),
+	.fb_width(fbc_width),
+	.fb_height(fbc_height),
+	.fb_stride(fbc_stride),
+
+	.clk_vid(CLK_VIDEO),
+	.ce_pix(ce_pix),
+	.show(FB),
+	.scaled(SCALED),
+	.wide(WIDE),
+	.ratio(RATIO),
+	.pillar(PILLAR),
+	.crop(CROP),
+	.ilace(ILACE),
+	.fields(FIELDS),
+	.vfilter(VFILTER),
+	.adj_hsize(ADJ_HSIZE),
+	.adj_hpos(ADJ_HPOS),
+	.adj_vsize(ADJ_VSIZE),
+	.adj_vpos(ADJ_VPOS),
+	.field(field),
+	.hc(hc),
+	.vc(vc),
+	.height(PAL ? (forced_scandoubler ? 10'd576 : 10'd288) : (forced_scandoubler ? 10'd480 : 10'd240)),
+	.rgb(fb_rgb),
+	.active(fb_active)
+);
+
+reg [2:0] sync;
+always @(posedge CLK_VIDEO) sync <= {~(HBlank | VBlank), HSync, VSync};
+
+assign VGA_DE  = sync[2];
+assign VGA_HS  = sync[1];
+assign VGA_VS  = sync[0];
+assign VGA_R   = fb_active ? fb_rgb[23:16] : comp_v;
+assign VGA_G   = fb_active ? fb_rgb[15:8]  : comp_v;
+assign VGA_B   = fb_active ? fb_rgb[7:0]   : comp_v;
+
+endmodule
