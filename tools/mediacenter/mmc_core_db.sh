@@ -23,7 +23,7 @@ BASE=${BASE%/}
 DB_ID=mister_mediacenter_standalone
 
 cd "$DIR"
-files=$(find . -type f | sed 's#^\./##' | LC_ALL=C sort)
+files=$(find . -mindepth 2 -type f ! -path "./.*" | sed "s#^\./##" | LC_ALL=C sort)
 folders=$(for f in $files; do d=$(dirname "$f"); while [ "$d" != . ]; do echo "$d"; d=$(dirname "$d"); done; done | LC_ALL=C sort -u)
 
 printf '{\n  "v": 1,\n  "db_id": "%s",\n  "timestamp": %s,\n  "files": {\n' "$DB_ID" "$(date +%s)"
