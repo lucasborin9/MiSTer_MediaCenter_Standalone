@@ -68,28 +68,62 @@ assign BUTTONS   = 0;
 localparam CONF_STR = {
 	"MMCCORE;;",
 	"-;",
-	// the player's own screens, opened by the player (mc_ctl word 20 [5:4])
-	"R[1],Settings;",
-	"R[2],CRT Adjust;",
+	// The player's settings, shared with mediacenter.ini (core_link.c reads them
+	// from mc_ctl word 22-23 and pushes its values back through status_in).
+	// Numbers: 0, +1 ... then the negatives up to -1, so L (minus) from 0 gives -1.
+	"O[49:47],CRT 15 kHz mode,Auto,576i PAL,288p PAL,480i NTSC,240p NTSC;",
+	"O[46:45],CRT flicker filter,Auto,Off,On;",
+	"O[52:50],CRT aspect,Auto,Full,4:3,16:9,2.35:1,1.85:1;",
+	"O[53],CRT pan & scan,Off,On;",
+	"O[24:20],CRT H size,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"O[30:25],CRT H position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,+16,+17,+18,+19,+20,+21,+22,+23,+24,+25,+26,+27,+28,+29,+30,+31,-32,-31,-30,-29,-28,-27,-26,-25,-24,-23,-22,-21,-20,-19,-18,-17,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"O[35:31],CRT V size,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"O[40:36],CRT V position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"T[54],Reset CRT adjust;",
+	"-;",
+	"O[3:1],Menu language,Italiano,English,Espanol,Francais,Deutsch,Japanese,Chinese,Portugues;",
+	"O[6:4],Audio language,Default,Italian,English,French,German,Spanish,Japanese,Portuguese;",
+	"O[10:7],Subtitles,Default,Off,Italian,English,French,German,Spanish,Japanese,Portuguese;",
+	"O[16:11],Audio delay,0,+0.05s,+0.10s,+0.15s,+0.20s,+0.25s,+0.30s,+0.35s,+0.40s,+0.45s,+0.50s,+0.55s,+0.60s,+0.65s,+0.70s,+0.75s,+0.80s,+0.85s,+0.90s,+0.95s,+1.00s,-1.00s,-0.95s,-0.90s,-0.85s,-0.80s,-0.75s,-0.70s,-0.65s,-0.60s,-0.55s,-0.50s,-0.45s,-0.40s,-0.35s,-0.30s,-0.25s,-0.20s,-0.15s,-0.10s,-0.05s;",
+	"O[18],Interlaced,Off,On;",
+	"O[19],Controller layout,Switch,Xbox;",
+	"-;",
+	"O[55],Output,15 kHz,31 kHz (480p/576p);",
 	"-;",
 	"J1,A,B,X,Y,L,R,Select,Start,ZL,ZR;",
 	"V,v",`BUILD_DATE
 };
 
-wire forced_scandoubler;
+wire ini_scandoubler;
 wire [127:0] status;
 wire  [31:0] joystick_0;
 wire  [10:0] ps2_key;
+
+// the player's values back into the Home menu (mc_ctl words 12-14)
+wire  [63:0] st_in;
+wire  [31:0] st_cnt;
+reg   [31:0] st_cnt_old = 0;
+reg          st_set = 0;
+always @(posedge clk_sys) begin
+	st_cnt_old <= st_cnt;
+	st_set <= st_cnt != st_cnt_old;
+end
 
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
-	.forced_scandoubler(forced_scandoubler),
+	.forced_scandoubler(ini_scandoubler),
 	.joystick_0(joystick_0),
 	.ps2_key(ps2_key),
-	.status(status)
+	.status(status),
+	.status_in({64'd0, st_in[63:1], 1'b0}),
+	.status_set(st_set)
 );
+
+// 31 kHz (480p/576p) from MiSTer.ini (forced_scandoubler=1) or from the Home
+// menu's Output option: on the analog port and on HDMI alike
+wire forced_scandoubler = ini_scandoubler | status[55];
 
 ////////////////////   CLOCKS   ///////////////////
 wire locked, clk_sys;
@@ -143,12 +177,12 @@ wire [11:0] fbc_width, fbc_height, fbc_arx, fbc_ary;
 reg         PAL = 0, ILACE = 0, SCALED = 0; // set by the video timing below
 reg   [3:0] out_mode;
 
-// OSD Settings / CRT Adjust: the Main pulses status[1] / status[2] for a moment
-// ("R" options), too short for a poll; each press toggles a bit instead.
-reg   [1:0] osd_req = 0, osd_old = 0;
+// Home menu "Reset CRT adjust": the Main pulses status[54] for a moment, too
+// short for a poll; each press toggles a bit instead (mc_ctl word 20 [4]).
+reg          osd_req = 0, osd_old = 0;
 always @(posedge clk_sys) begin
-	osd_old <= status[2:1];
-	osd_req <= osd_req ^ (status[2:1] & ~osd_old);
+	osd_old <= status[54];
+	osd_req <= osd_req ^ (status[54] & ~osd_old);
 end
 wire [13:0] fbc_stride;
 
@@ -172,6 +206,9 @@ mc_ctl mc_ctl
 	.ps2_key(ps2_key),
 	.mode(out_mode),
 	.osd(osd_req),
+	.status(status[63:0]),
+	.st_in(st_in),
+	.st_cnt(st_cnt),
 
 	.on(FB),
 	.fields(FIELDS),
@@ -197,6 +234,7 @@ mc_ctl mc_ctl
 
 /////////////////////   HDMI: the core's frame buffer   ///////////////////
 
+`ifdef MISTER_FB
 assign FB_EN          = FB;
 assign FB_FORMAT      = fbc_fmt;
 assign FB_WIDTH       = fbc_width;
@@ -204,6 +242,7 @@ assign FB_HEIGHT      = fbc_height;
 assign FB_BASE        = fbc_base;
 assign FB_STRIDE      = fbc_stride;
 assign FB_FORCE_BLANK = 0;
+`endif
 assign VIDEO_ARX      = {1'b0, fbc_arx};
 assign VIDEO_ARY      = {1'b0, fbc_ary};
 

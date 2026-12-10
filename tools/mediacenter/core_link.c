@@ -243,38 +243,8 @@ static int cl_ps2_code(uint32_t k)
 	}
 }
 
-// The core's OSD (the Home button): "Settings" and "CRT Adjust" toggle bits 4
-// and 5 of word 20. A request waits for the player's next list or screen
-// (wait_key, wait_key_for): during a video it opens when the video ends.
-static void settings_screen(void);
-static void crt_adjust_screen(void);
-static uint32_t cl_osd_old = ~0u;
-static int cl_osd_want;            // bit 0 Settings, bit 1 CRT Adjust
-static int cl_osd_busy;
-
-static void cl_osd_check(void)
-{
-	if (!cl_w || cl_w[16] != CL_MAGIC_OUT) return;
-	uint32_t o = (cl_w[20] >> 4) & 3;
-	if (cl_osd_old == ~0u) cl_osd_old = o; // not a press made before the start
-	cl_osd_want |= (int)(o ^ cl_osd_old);
-	cl_osd_old = o;
-}
-
-// 1 when a screen was opened and closed: the caller draws its own again.
-static int cl_osd_screen(void)
-{
-	cl_osd_check();
-	if (!cl_osd_want || cl_osd_busy) return 0;
-	int want = cl_osd_want;
-	cl_osd_want = 0;
-	cl_osd_busy = 1;
-	fprintf(stderr, "mediacenter: OSD %s\n", want & 1 ? "Settings" : "CRT Adjust");
-	if (want & 1) settings_screen();
-	else crt_adjust_screen();
-	cl_osd_busy = 0;
-	return 1;
-}
+// The settings in the Home menu: core_osd.c, included after the settings code.
+static void cl_osd_poll(double now);
 
 // A video disc put in the drive plays by itself, as with Auto Disc Detection
 // of the MiSTer_MediaCenter Main; a disc already in the drive when the core
@@ -311,11 +281,10 @@ static int cl_disc_new(void)
 
 static int cl_input(double now)
 {
-	(void)now;
 	if (!cl_w) return -1;
 	cl_poll();
 	if (cl_w[16] != CL_MAGIC_OUT) return 0;
-	cl_osd_check();
+	cl_osd_poll(now);
 
 	uint32_t joy = cl_w[18];
 	cl_joy_new |= joy & ~cl_joy_old;

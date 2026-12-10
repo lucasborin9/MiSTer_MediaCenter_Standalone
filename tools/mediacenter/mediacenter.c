@@ -3226,8 +3226,11 @@ static void scan_sources(void)
 	}
 	if (dir_has_entries("/media/fat/cifs")) add_source(TR("Rete (CIFS)"), "/media/fat/cifs");
 	if (jf_enabled()) add_source("Jellyfin", "jellyfin:");
+#ifndef MC_CORE_LINK
 	add_source(TR("Impostazioni"), "settings:");
 	add_source(TR("Regola CRT (dimensioni e posizione)"), "crt:");
+#endif
+	// MMC_Core: both are in the Home menu (core_osd.c)
 }
 
 // ---------------------------------------------------------------------------
@@ -3433,9 +3436,6 @@ static int wait_key(void)
 {
 	while (!quit_requested)
 	{
-#ifdef MC_CORE_LINK
-		if (cl_osd_screen()) return KEY_REFRESH; // the caller draws its screen again
-#endif
 		int code = input_key(now_seconds());
 		if (code) return code;
 		usleep(20000);
@@ -4834,9 +4834,6 @@ static int wait_key_for(double secs)
 	double end = now_seconds() + secs;
 	while (!quit_requested && now_seconds() < end)
 	{
-#ifdef MC_CORE_LINK
-		if (cl_osd_screen()) return KEY_REFRESH;
-#endif
 		int code = input_key(now_seconds());
 		if (code) return code;
 		usleep(20000);
@@ -5212,6 +5209,9 @@ static void show_splash(void)
 	wait_key_for(3.0);
 }
 
+#ifdef MC_CORE_LINK
+#include "core_osd.c"
+#endif
 #include "jellyfin.c"
 
 static int run_browser(void)

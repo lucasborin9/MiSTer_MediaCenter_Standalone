@@ -25,7 +25,12 @@
 //    7  [11:0] aspect x  [27:16] aspect y (HDMI shape; 0 = the whole screen)
 //    8  CRT Adjust: [4:0] h size  [13:8] h position  [20:16] v size
 //       [28:24] v position (two's complement, as fb_cmd3 crt)
-//    9-15  0
+//    9-11  0
+//   12  Home menu values from the player: status[31:0] (bit 0 sent as 0)
+//   13  status[63:32]
+//   14  push counter: a change makes the core hand words 12-13 to the Main
+//       (hps_io status_in / status_set), so the menu shows the player's values
+//   15  0
 //
 //   from the core (written by the core)
 //   16  magic 0x4D4D4343 ("MMCC")
@@ -35,9 +40,11 @@
 //   19  [10:0] ps2_key (bit 10 toggles at every key event, bit 9 pressed,
 //       [8:0] scan code with bit 8 = extended)
 //   20  [0] PAL  [1] interlaced  [2] scaled  [3] scandoubler (31 kHz)
-//       [4] toggles at each OSD "Settings", [5] at each OSD "CRT Adjust"
+//       [4] toggles at each Home menu "Reset CRT adjust"
 //   21  polls done (a counter)
-//   22-31  0
+//   22  Home menu values: status[31:0]
+//   23  status[63:32]
+//   24-31  0
 module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 (
 	input             clk,
@@ -58,7 +65,12 @@ module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 	input      [31:0] joy,
 	input      [10:0] ps2_key,
 	input       [3:0] mode,
-	input       [1:0] osd,
+	input             osd,
+	input      [63:0] status,
+
+	// to the Main (Home menu values)
+	output reg [63:0] st_in = 0,
+	output reg [31:0] st_cnt = 0,
 
 	// from the player
 	output reg        on = 0,
@@ -91,7 +103,7 @@ reg  [2:0] state = S_WAIT;
 
 reg [POLL-1:0] poll = 0;
 reg [31:0] polls = 0;
-reg [31:0] w[10];      // words 0-9 as read
+reg [31:0] w[16];      // words 0-15 as read
 reg  [3:0] rx = 0;     // 64-bit words received
 reg  [3:0] tx = 0;     // 64-bit words sent
 reg [31:0] seq = 0;
@@ -104,7 +116,8 @@ always @(*) begin
 	case(tx)
 		0: begin lo = MAGIC_OUT; hi = seq; end
 		1: begin lo = joy; hi = {21'd0, ps2_key}; end
-		2: begin lo = {26'd0, osd, mode}; hi = polls; end
+		2: begin lo = {27'd0, osd, mode}; hi = polls; end
+		3: begin lo = status[31:0]; hi = status[63:32]; end
 		default: ;
 	endcase
 end
@@ -124,7 +137,7 @@ always @(posedge clk) begin
 
 		S_RD: if(grant && !ddr_rd && !ddr_we) begin
 				ddr_addr  <= BASE[31:3];
-				ddr_burst <= 8'd5;          // words 0-9
+				ddr_burst <= 8'd8;          // words 0-15
 				ddr_rd    <= 1;
 				rx        <= 0;
 				state     <= S_RECV;
@@ -134,7 +147,7 @@ always @(posedge clk) begin
 				w[{rx[2:0], 1'b0}] <= ddr_dout[31:0];
 				w[{rx[2:0], 1'b1}] <= ddr_dout[63:32];
 				rx <= rx + 1'd1;
-				if(rx == 4) state <= S_USE;
+				if(rx == 7) state <= S_USE;
 			end
 
 		S_USE: begin
@@ -161,6 +174,8 @@ always @(posedge clk) begin
 					adj_hpos  <= w[8][13:8];
 					adj_vsize <= w[8][20:16];
 					adj_vpos  <= w[8][28:24];
+					st_in     <= {w[13], w[12]};
+					st_cnt    <= w[14];
 				end
 				polls <= polls + 1'd1;
 				state <= S_WR;
@@ -168,7 +183,7 @@ always @(posedge clk) begin
 
 		S_WR: if(grant && !ddr_rd && !ddr_we) begin
 				ddr_addr  <= BASE[31:3] + 29'd8; // word 16
-				ddr_burst <= 8'd3;               // words 16-21
+				ddr_burst <= 8'd4;               // words 16-23
 				ddr_we    <= 1;
 				tx        <= 0;
 				state     <= S_SEND;
@@ -176,7 +191,7 @@ always @(posedge clk) begin
 
 		S_SEND: if(ddr_we && !ddr_busy) begin
 				tx <= tx + 1'd1;
-				if(tx == 2) begin
+				if(tx == 3) begin
 					ddr_we <= 0;
 					state  <= S_WAIT;
 				end

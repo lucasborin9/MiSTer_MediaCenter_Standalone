@@ -161,7 +161,7 @@ MEDIACENTER_CORE = $(BUILDDIR)/mediacenter_core
 .PHONY: mediacenter_core
 mediacenter_core: $(MEDIACENTER_CORE)
 
-$(MEDIACENTER_CORE): $(MEDIACENTER) tools/mediacenter/core_link.c
+$(MEDIACENTER_CORE): $(MEDIACENTER) tools/mediacenter/core_link.c tools/mediacenter/core_osd.c
 	@mkdir -p $(BUILDDIR)
 	$(Q)$(info $@)
 	$(Q)$(CC) -O2 -fno-tree-vectorize -g -Wall -std=gnu99 -DMC_CORE_LINK -DMC_BUILD='"$(MC_BUILD)"' -I$(FFMPEG)/include -I$(DVDNAV)/include -I$(XMP)/include -o $@ tools/mediacenter/mediacenter.c \

@@ -3,8 +3,7 @@ name: MMC_Core (standalone core) - fitter seeds
 # Compiles the mmc_core revision (fpga/menu/mmc_core.qsf: MMC as a normal
 # core, loaded by the official Main from _Utility) with several fitter seeds
 # side by side, prints the fit summary and the worst setup slack of each
-# clock, and keeps each seed's rbf as MMC_Core_<date>.rbf (MMC_Core_YC_<date>.rbf for the
-# Y/C revision mmc_core_yc.qsf, compiled alongside). Choose a seed whose
+# clock, and keeps each seed's rbf as MMC_Core_<date>.rbf. Choose a seed whose
 # slacks are all positive at 100 and -40 °C and write it into that revision's qsf.
 on:
   workflow_dispatch:
@@ -25,8 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-        # RGB (mmc_core) and Y/C (mmc_core_yc)
-        rev: [mmc_core, mmc_core_yc]
+        rev: [mmc_core]
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +59,7 @@ jobs:
           docker run --rm -e SEED=${{ matrix.seed }} -v "$PWD:/build" -w /build/fpga/menu theypsilon/quartus-lite-c5:17.0.2 \
             quartus_sta -t slack_mmc.tcl 2>&1 | grep "^SLACK\|^HOLD" | sort -k4 -n
           d=$(date +%Y%m%d)
-          n=$([ "${{ matrix.rev }}" = mmc_core_yc ] && echo MMC_Core_YC || echo MMC_Core)
+          n=MMC_Core
           cp fpga/menu/output_files/${{ matrix.rev }}.rbf ${n}_${d}.rbf
           cat fpga/menu/build_id.v; echo; md5sum ${n}_${d}.rbf
 

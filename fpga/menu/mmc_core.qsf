@@ -10,11 +10,16 @@
 
 # MiSTer MediaCenter Standalone: MMC as a normal core (MMC_Core), not the menu.
 # Same sources as the menu core but the top (mmc_core.sv) and the file list.
+# One core for every output:
+# - Y/C (S-Video / composite) on with vga_mode=svideo or cvbs, RGB with vga_mode=rgb;
+#   no VGA scaler picture on the analog pins (MISTER_DISABLE_VGA_SCALER);
+# - no HDMI scaler (MISTER_DEBUG_NOHDMI): HDMI carries the same SD signal as the
+#   analog port, as a DVD player does (480i/576i, 480p/576p with Output 31 kHz),
+#   with direct_video=1 in MiSTer.ini [MMCCORE] (Scripts/MMC_Core_setup.sh).
+#   No MISTER_FB: that frame buffer only fed the HDMI scaler.
 # Build: quartus_sh --flow compile menu -c mmc_core  ->  output_files/mmc_core.rbf
-set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"
-set_global_assignment -name VERILOG_MACRO "MISTER_FB_YUV=1"
-# space for the 4.0 accelerator: no composite/S-Video output, no adaptive HDMI scanlines
-set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_VGA_SCALER=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ADAPTIVE=1"
 
 set_global_assignment -name TOP_LEVEL_ENTITY sys_top

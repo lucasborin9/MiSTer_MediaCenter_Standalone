@@ -57,6 +57,22 @@ else
 	echo "Helper added to user-startup.sh."
 fi
 
+# HDMI: MMC_Core sends the same SD signal there as on the analog port (like
+# a DVD player: 480i/576i, or 480p/576p with Output 31 kHz in its Home menu).
+# direct_video=1 tells the Main to set the HDMI chip up for it, for this core
+# only. Added once, in its own [MMCCORE] section; nothing else is changed.
+INI="$ROOT/MiSTer.ini"
+if [ ! -f "$INI" ]; then
+	echo "No MiSTer.ini: for HDMI add  [MMCCORE]  and  direct_video=1  to it later."
+elif grep -qi '^[[:space:]]*\[MMCCORE\]' "$INI"; then
+	echo "MiSTer.ini already has an [MMCCORE] section: kept as it is"
+	echo "(for HDMI it needs direct_video=1)."
+else
+	[ -n "$(tail -c 1 "$INI")" ] && echo >> "$INI"
+	printf '\n; MiSTer MediaCenter Standalone: HDMI carries the SD signal (480i/576i)\n[MMCCORE]\ndirect_video=1\n' >> "$INI"
+	echo "MiSTer.ini: [MMCCORE] direct_video=1 added (HDMI)."
+fi
+
 # started now too, so no reboot is needed (it runs only once at a time)
 if [ "$ROOT" = /media/fat ]; then
 	# detached, so it outlives this script's console
@@ -69,5 +85,6 @@ if [ "$ROOT" = /media/fat ]; then
 fi
 
 echo
-echo "Done. Load MMC_Core from _Utility (MMC_Core_YC for S-Video/composite)."
+echo "Done. Load MMC_Core from _Utility; its settings are in the Home menu."
 echo "To undo: delete the mmc_core_helper.sh line from $STARTUP"
+echo "and the [MMCCORE] lines from $INI"
