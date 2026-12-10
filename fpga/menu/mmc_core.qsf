@@ -4,12 +4,12 @@
 #
 # WARNING WARNING WARNING:
 # Do not add files to project in Quartus IDE! It will mess this file!
-# Add the files manually to files.qip file.
+# Add the files manually to mmc_core_files.qip.
 #
 # --------------------------------------------------------------------------
 
 # MiSTer MediaCenter Standalone: MMC as a normal core (MMC_Core), not the menu.
-# Same sources as the menu core but the top (mmc_core.sv) and the file list.
+# Built from the MiSTer menu core: top mmc_core.sv, files in mmc_core_files.qip.
 # One core for every output:
 # - Y/C (S-Video / composite) on with vga_mode=svideo or cvbs, RGB with vga_mode=rgb;
 #   no VGA scaler picture on the analog pins (MISTER_DISABLE_VGA_SCALER);

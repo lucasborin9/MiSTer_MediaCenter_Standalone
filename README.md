@@ -1,8 +1,6 @@
 # MiSTer MediaCenter Standalone (MMC_Core)
 
-**English** · [Italiano](README_IT.md) · [Português (Brasil)](README_PT.md)
-
-<p align="center"><img src="docs/mmc.png" alt="MiSTer Media Center: DVD, MP3, DivX, Video CD, Super Video CD, CD Audio, H.264 1080p, Jellyfin" width="720"></p>
+**English** · [Português (Brasil)](README_PT.md)
 
 [MiSTer MediaCenter](https://github.com/lucasborin9/MiSTer_MediaCenter) (MMC) as a **normal core**: `_Utility/MMC_Core` runs on the **official MiSTer Main** and is kept up to date by **Update All**, like any other core. It plays DVDs, Video CDs, Super Video CDs, video files, music and Jellyfin, made for **CRT TVs at 15 kHz**.
 

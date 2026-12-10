@@ -1,5 +1,3 @@
-<p align="center"><img src="https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/main/docs/mmc.png" alt="MiSTer Media Center" width="720"></p>
-
 > Developed with the help of AI (Anthropic's Claude).
 
 **MMC_Core 1.0** is the first release of MiSTer MediaCenter Standalone: [MiSTer MediaCenter](https://github.com/lucasborin9/MiSTer_MediaCenter) as a normal core in `_Utility`, running on the **official MiSTer Main** and updated by **Update All**.

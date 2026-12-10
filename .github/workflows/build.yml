@@ -1,4 +1,4 @@
-name: Build MiSTer MediaCenter
+name: Build MMC_Core player
 
 on:
   workflow_dispatch:
@@ -18,26 +18,6 @@ jobs:
         run: |
           wget -qO- "https://developer.arm.com/-/media/Files/downloads/gnu-a/10.2-2020.11/binrel/gcc-arm-10.2-2020.11-x86_64-arm-none-linux-gnueabihf.tar.xz?revision=d0b90559-3960-4e4b-9297-7ddbc3e52783&rev=d0b9055939604e4b92977ddbc3e52783&hash=0074C1529DE90C98726B80ED3EE0776C" | tar -xJ -C /opt
           echo "$(echo /opt/gcc-arm-*/bin)" >> "$GITHUB_PATH"
-
-      - name: Build
-        run: |
-          make
-          cp bin/MiSTer bin/MiSTer_MediaCenter
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MiSTer_MediaCenter
-          path: bin/MiSTer_MediaCenter
-
-      - name: Build Video CD player
-        run: make vcd_player
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vcd_player
-          path: |
-            bin/vcd_player
-            bin/vcd_player.elf
 
       - uses: actions/cache@v4
         id: ffmpeg-cache
@@ -79,31 +59,16 @@ jobs:
           tar -xzf libxmp_4.6.3.orig.tar.gz
           tools/mediacenter/build_libxmp.sh libxmp-4.6.3 "$PWD/xmp-arm"
 
-      - name: Build MediaCenter player
-        run: make mediacenter FFMPEG="$PWD/ffmpeg-arm" DVDNAV="$PWD/dvdnav-arm" XMP="$PWD/xmp-arm" MC_BUILD="${{ github.run_number }}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mediacenter_arm
-          path: |
-            bin/mediacenter
-            dvdcss/libdvdcss.so.2
-            Scripts/Mister_Media_Center.sh
-            Scripts/Update_Mister_Media_Center.sh
-
-      # The same player for MMC_Core (the normal core on the official Main):
-      # mediacenter_core and its helper go to /media/fat/MMC_Core/
-      - name: Build MediaCenter player for MMC_Core
+      - name: Build the MMC_Core player
         run: make mediacenter_core FFMPEG="$PWD/ffmpeg-arm" DVDNAV="$PWD/dvdnav-arm" XMP="$PWD/xmp-arm" MC_BUILD="${{ github.run_number }}"
 
+      # the player, the helper, the setup script and libdvdcss; the core
+      # (MMC_Core_<date>.rbf) comes from fpga_mmc_core.yml
       - uses: actions/upload-artifact@v4
         with:
           name: mediacenter_core_arm
           path: |
             bin/mediacenter_core
             tools/mediacenter/mmc_core_helper.sh
-
-      # MiSTer MediaCenter Standalone (experimental): this repository never
-      # publishes releases, so nothing here can be mistaken for the real MMC.
-      # The release steps of the original repository were removed; the
-      # builds above are kept as artifacts for testing.
+            Scripts/MMC_Core_setup.sh
+            dvdcss/libdvdcss.so.2

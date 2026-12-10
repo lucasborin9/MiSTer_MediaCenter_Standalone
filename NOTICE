@@ -1,23 +1,21 @@
-MiSTer MediaCenter
-Copyright (C) 2026 bonna79
+MiSTer MediaCenter Standalone (MMC_Core)
 
 This program is free software, distributed under the GNU General Public
 License version 3 (see LICENSE).
 
-It is derived from:
+It is derived from MiSTer MediaCenter by bonna79 (GPL-3.0), which created
+the player, the 15 kHz output and the H.264 accelerator:
+https://github.com/bonna79/MiSTer_MediaCenter
 
-- Main_MiSTer, the MiSTer FPGA main program, by Sorgelig and the
-  MiSTer-devel contributors (GPL-3.0).
-  https://github.com/MiSTer-devel/Main_MiSTer
+The FPGA core is built on the MiSTer framework (fpga/menu/sys) and the MiSTer
+menu core, by Sorgelig and the MiSTer-devel contributors (GPL-3.0). This
+repository started as a fork of Main_MiSTer, so its commit history also holds
+the MiSTer Main and the Physical Disc support by Anime0t4ku; that code is no
+longer part of it.
+https://github.com/MiSTer-devel/Main_MiSTer
 
-- Physical Disc Support for MiSTer Main, by Anime0t4ku and contributors
-  (GPL-3.0). The optical drive code under support/physical_disc/ comes
-  from this project.
-
-The full commit history of both projects is preserved in this repository.
-
-The mediacenter player contains libxmp 4.6.3 (MIT licence, Copyright (C)
-Claudio Matsuoka and Hipolito Carraro Jr), which plays the tracker modules.
+The player contains libxmp 4.6.3 (MIT licence, Copyright (C) Claudio
+Matsuoka and Hipolito Carraro Jr), which plays the tracker modules.
 https://xmp.sourceforge.net
 
 The Japanese and Simplified Chinese characters of the menus

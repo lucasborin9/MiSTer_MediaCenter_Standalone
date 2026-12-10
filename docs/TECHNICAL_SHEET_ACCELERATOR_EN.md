@@ -1,6 +1,6 @@
 # Technical sheet: the H.264 accelerator in the FPGA of MiSTer MediaCenter
 
-*Version 4.0, updated on 9 November 2026: CABAC reading in the FPGA (`acc_parse`, section 0). In 3.6: accelerator for 720p, 810p and widths up to 2048 too (resampling in `mc_zc`), read-ahead of the reference windows, two-word writes of the deblocking filter, 48-picture start reserve. In 3.5: deblocking filter in the FPGA, the player's controls blended by the core, waiting for the end of start-up, measured bitrate limits. In Italian: [SCHEDA_TECNICA_ACCELERATORE_IT.md](SCHEDA_TECNICA_ACCELERATORE_IT.md).*
+*Version 4.0, updated on 9 November 2026: CABAC reading in the FPGA (`acc_parse`, section 0). In 3.6: accelerator for 720p, 810p and widths up to 2048 too (resampling in `mc_zc`), read-ahead of the reference windows, two-word writes of the deblocking filter, 48-picture start reserve. In 3.5: deblocking filter in the FPGA, the player's controls blended by the core, waiting for the end of start-up, measured bitrate limits.*
 
 This sheet is for programmers who want to understand, change or improve the accelerator, even starting again from scratch. It explains:
 - how the accelerator splits the work between the MiSTer's ARM processor and its FPGA;
