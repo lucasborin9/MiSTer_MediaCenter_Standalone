@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "db_id": "mister_mediacenter_standalone",
+  "timestamp": 1796943920,
+  "files": {
+    ".git": {
+      "hash": "2bb65cc2eb1bce2627b7dc60e06370b0",
+      "size": 101,
+      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/.git"
+    },
+    "MMC_Core/mediacenter_core": {
+      "hash": "e4dc8cdf2245b1d2a2a34d0eb125df7b",
+      "size": 4990212,
+      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/MMC_Core/mediacenter_core"
+    },
+    "MMC_Core/mmc_core_helper.sh": {
+      "hash": "09d50a9d84955a7e9096ff829e47a68a",
+      "size": 1967,
+      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/MMC_Core/mmc_core_helper.sh"
+    },
+    "Scripts/MMC_Core_setup.sh": {
+      "hash": "c56f022882f3e64f87a8d387beb884d9",
+      "size": 4390,
+      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/Scripts/MMC_Core_setup.sh"
+    },
+    "_Utility/MMC_Core_20261210.rbf": {
+      "hash": "ba6dd98c476305eb6aa027d06438404a",
+      "size": 3691904,
+      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/_Utility/MMC_Core_20261210.rbf"
+    },
+    "dvdcss/libdvdcss.so.2": {
+      "hash": "7a140afb27296b1a7417358bbcc44cfd",
+      "size": 26068,
+      "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/dvdcss/libdvdcss.so.2"
+    }
+  },
+  "folders": {
+    "MMC_Core": {},
+    "Scripts": {},
+    "_Utility": {},
+    "dvdcss": {}
+  }
+}
