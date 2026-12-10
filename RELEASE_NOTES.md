@@ -5,7 +5,7 @@
 **What's in it:**
 
 - **One core for every output:** SCART RGB, S-Video, composite, and HDMI. HDMI carries the same SD signal as the CRT, like a DVD player: 480i/576i, or 480p/576p with Output → 31 kHz.
-- **Settings and CRT Adjust in the core's Home menu**, applied live (also during a video) and saved by themselves to `mediacenter.ini`, shared with MiSTer MediaCenter. On number entries A or R add one, L takes one away.
+- **Settings in the core's Home menu**, grouped as in the player (Language ► and CRT Adjust ► open their own pages), applied live (also during a video) and saved by themselves to `mediacenter.ini`, shared with MiSTer MediaCenter. On number entries A or R add one, L takes one away.
 - **Discs play by themselves** while MMC_Core is running (`MC_CORE_DISC=0` turns this off).
 - **DVD menus:** B goes back one menu; the progress bar stays hidden over the menu.
 - **ZL/ZR** for the previous/next file (map them once in the core's controller setup).

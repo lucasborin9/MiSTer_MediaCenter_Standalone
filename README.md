@@ -62,11 +62,15 @@ Running it again changes nothing. It also moves an install from the test builds 
 
 Press the Home button (or F12) while MMC_Core is running:
 
-| Group | Entries |
+| Entry | What it holds |
 | --- | --- |
-| CRT | 15 kHz mode, flicker filter, aspect, pan & scan, H/V size and position, Reset CRT adjust |
-| Settings | Menu language, audio and subtitle language, audio delay (0.05 s steps), interlaced, controller layout |
+| **Language ►** | Menu language, audio language, subtitles |
+| Audio delay | 0.05 s steps |
+| Interlaced, Controller layout | As in MiSTer MediaCenter |
+| **CRT Adjust ►** | Width, horizontal position, height, vertical position; 15 kHz mode, flicker filter, format, pan & scan; Reset size and position |
 | Output | **15 kHz**, or **31 kHz** for HD TVs over HDMI (480p/576p) |
+
+The entries with an arrow open a page, as in the Main's own menus; B or Left goes back.
 
 On number entries **A or R** adds one and **L** takes one away (0, +1, +2… −1, −2…). Every change applies at once and is saved by itself to `/media/fat/linux/mediacenter.ini` two seconds later. That's the same file MiSTer MediaCenter uses, so both share their settings.
 

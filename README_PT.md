@@ -62,11 +62,15 @@ Rodar de novo não muda nada. Ele também move uma instalação das versões de 
 
 Aperte o botão Home (ou F12) com o MMC_Core aberto:
 
-| Grupo | Itens |
+| Item | O que tem |
 | --- | --- |
-| CRT | Modo 15 kHz, filtro de cintilação, proporção, pan & scan, tamanho e posição H/V, Reset CRT adjust |
-| Configurações | Idioma do menu, idioma de áudio e legenda, atraso do áudio (passos de 0,05 s), entrelaçado, layout do controle |
+| **Language ►** | Idioma do menu, idioma do áudio, legendas |
+| Audio delay | Passos de 0,05 s |
+| Interlaced, Controller layout | Como no MiSTer MediaCenter |
+| **CRT Adjust ►** | Largura, posição horizontal, altura, posição vertical; modo 15 kHz, filtro de cintilação, formato, pan & scan; Reset size and position |
 | Output | **15 kHz**, ou **31 kHz** para TVs HD pelo HDMI (480p/576p) |
+
+Os itens com seta abrem uma página, como nos menus do próprio Main; B ou Esquerda volta.
 
 Nos itens com número, **A ou R** soma um e **L** tira um (0, +1, +2… −1, −2…). Cada mudança vale na hora e é salva sozinha em `/media/fat/linux/mediacenter.ini` dois segundos depois. É o mesmo arquivo que o MiSTer MediaCenter usa, então os dois compartilham as configurações.
 

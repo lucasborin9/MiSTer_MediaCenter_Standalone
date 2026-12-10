@@ -68,25 +68,31 @@ assign BUTTONS   = 0;
 localparam CONF_STR = {
 	"MMCCORE;;",
 	"-;",
-	// The player's settings, shared with mediacenter.ini (core_link.c reads them
-	// from mc_ctl word 22-23 and pushes its values back through status_in).
+	// The player's settings, grouped as on its old Settings screen. Shared
+	// with mediacenter.ini: core_link.c reads them from mc_ctl words 22-23 and
+	// pushes its values back through status_in, so only the layout here can
+	// change, never the status bits. "Pn,Title;" is an entry with an arrow
+	// that opens page n; "PnO..." entries are on that page.
 	// Numbers: 0, +1 ... then the negatives up to -1, so L (minus) from 0 gives -1.
-	"O[49:47],CRT 15 kHz mode,Auto,576i PAL,288p PAL,480i NTSC,240p NTSC;",
-	"O[46:45],CRT flicker filter,Auto,Off,On;",
-	"O[52:50],CRT aspect,Auto,Full,4:3,16:9,2.35:1,1.85:1;",
-	"O[53],CRT pan & scan,Off,On;",
-	"O[24:20],CRT H size,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
-	"O[30:25],CRT H position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,+16,+17,+18,+19,+20,+21,+22,+23,+24,+25,+26,+27,+28,+29,+30,+31,-32,-31,-30,-29,-28,-27,-26,-25,-24,-23,-22,-21,-20,-19,-18,-17,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
-	"O[35:31],CRT V size,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
-	"O[40:36],CRT V position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
-	"T[54],Reset CRT adjust;",
-	"-;",
-	"O[3:1],Menu language,Italiano,English,Espanol,Francais,Deutsch,Japanese,Chinese,Portugues;",
-	"O[6:4],Audio language,Default,Italian,English,French,German,Spanish,Japanese,Portuguese;",
-	"O[10:7],Subtitles,Default,Off,Italian,English,French,German,Spanish,Japanese,Portuguese;",
+	"P1,Language;",
+	"P1O[3:1],Menu language,Italiano,English,Espanol,Francais,Deutsch,Japanese,Chinese,Portugues;",
+	"P1O[6:4],Audio language,Default,Italian,English,French,German,Spanish,Japanese,Portuguese;",
+	"P1O[10:7],Subtitles,Default,Off,Italian,English,French,German,Spanish,Japanese,Portuguese;",
 	"O[16:11],Audio delay,0,+0.05s,+0.10s,+0.15s,+0.20s,+0.25s,+0.30s,+0.35s,+0.40s,+0.45s,+0.50s,+0.55s,+0.60s,+0.65s,+0.70s,+0.75s,+0.80s,+0.85s,+0.90s,+0.95s,+1.00s,-1.00s,-0.95s,-0.90s,-0.85s,-0.80s,-0.75s,-0.70s,-0.65s,-0.60s,-0.55s,-0.50s,-0.45s,-0.40s,-0.35s,-0.30s,-0.25s,-0.20s,-0.15s,-0.10s,-0.05s;",
 	"O[18],Interlaced,Off,On;",
 	"O[19],Controller layout,Switch,Xbox;",
+	"P2,CRT Adjust;",
+	"P2O[24:20],Width,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"P2O[30:25],Horiz. position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,+16,+17,+18,+19,+20,+21,+22,+23,+24,+25,+26,+27,+28,+29,+30,+31,-32,-31,-30,-29,-28,-27,-26,-25,-24,-23,-22,-21,-20,-19,-18,-17,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"P2O[35:31],Height,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"P2O[40:36],Vert. position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"P2-;",
+	"P2O[49:47],15 kHz mode,Auto,576i PAL,288p PAL,480i NTSC,240p NTSC;",
+	"P2O[46:45],Flicker filter,Auto,Off,On;",
+	"P2O[52:50],Format,Auto,Full,4:3,16:9,2.35:1,1.85:1;",
+	"P2O[53],Pan & scan,Off,On;",
+	"P2-;",
+	"P2T[54],Reset size and position;",
 	"-;",
 	"O[55],Output,15 kHz,31 kHz (480p/576p);",
 	"-;",
