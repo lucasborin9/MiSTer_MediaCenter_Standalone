@@ -68,7 +68,11 @@ assign BUTTONS   = 0;
 localparam CONF_STR = {
 	"MMCCORE;;",
 	"-;",
-	"J1,A,B,X,Y,L,R,Select,Start;",
+	// the player's own screens, opened by the player (mc_ctl word 20 [5:4])
+	"R[1],Settings;",
+	"R[2],CRT Adjust;",
+	"-;",
+	"J1,A,B,X,Y,L,R,Select,Start,ZL,ZR;",
 	"V,v",`BUILD_DATE
 };
 
@@ -138,6 +142,14 @@ wire [11:0] fbc_width, fbc_height, fbc_arx, fbc_ary;
 
 reg         PAL = 0, ILACE = 0, SCALED = 0; // set by the video timing below
 reg   [3:0] out_mode;
+
+// OSD Settings / CRT Adjust: the Main pulses status[1] / status[2] for a moment
+// ("R" options), too short for a poll; each press toggles a bit instead.
+reg   [1:0] osd_req = 0, osd_old = 0;
+always @(posedge clk_sys) begin
+	osd_old <= status[2:1];
+	osd_req <= osd_req ^ (status[2:1] & ~osd_old);
+end
 wire [13:0] fbc_stride;
 
 
@@ -159,6 +171,7 @@ mc_ctl mc_ctl
 	.joy(joystick_0),
 	.ps2_key(ps2_key),
 	.mode(out_mode),
+	.osd(osd_req),
 
 	.on(FB),
 	.fields(FIELDS),

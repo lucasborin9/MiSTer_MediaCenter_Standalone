@@ -1365,6 +1365,20 @@ static int dvd_in_menu(void)
 	return pci && pci->hli.hl_gi.btn_ns > 0 && dvd.hl_on;
 }
 
+// B in a disc menu: the menu above, when the disc names one. libdvdnav 6.1.1
+// may answer OK without going anywhere, so the place is compared too.
+static int dvd_go_up(void)
+{
+	int32_t t0 = -1, c0 = -1, p0 = -1, t1 = -1, c1 = -1, p1 = -1;
+	int before = dvdnav_current_title_program(dvd.nav, &t0, &c0, &p0) == DVDNAV_STATUS_OK;
+	if (dvdnav_go_up(dvd.nav) != DVDNAV_STATUS_OK) return 0;
+	int after = dvdnav_current_title_program(dvd.nav, &t1, &c1, &p1) == DVDNAV_STATUS_OK;
+	int moved = !(before && after && t0 == t1 && c0 == c1 && p0 == p1);
+	fprintf(stderr, "mediacenter: DVD menu, B: %s (pgc %d -> %d)\n", moved ? "menu above" : "no menu above",
+		(int)c0, (int)c1);
+	return moved;
+}
+
 // After a jump made with the controls: drop what is queued at once.
 static void dvd_jumped(void)
 {
@@ -1492,8 +1506,11 @@ static int dvd_play(const char *device)
 					if (dvdnav_menu_call(dvd.nav, DVD_MENU_Escape) == DVDNAV_STATUS_OK) dvd_jumped();
 					break;
 				case KEY_ESC:
-					// B: out of the disc menu; where there is no way out, the exit question
-					if (dvdnav_menu_call(dvd.nav, DVD_MENU_Escape) == DVDNAV_STATUS_OK) dvd_jumped();
+					// B: the menu above (a chapter list back to the main menu, as
+					// a DVD remote's Return); at the top, out of the disc menu;
+					// where there is no way out, the exit question
+					if (dvd_go_up()) dvd_jumped();
+					else if (dvdnav_menu_call(dvd.nav, DVD_MENU_Escape) == DVDNAV_STATUS_OK) dvd_jumped();
 					else p.confirm_exit = 1;
 					break;
 				default: done = 0; break;
@@ -1747,8 +1764,9 @@ static int dvd_play(const char *device)
 
 		if (p.confirm_exit && t >= p.osd_until) p.confirm_exit = 0;
 		if (format_tick(t)) p.dirty = 1;
-		int show_osd = p.state == ST_STOP || (t < p.osd_until && !(menu && p.state == ST_PLAY && !p.confirm_exit)) ||
-			(menu && t < p.osd_until);
+		// over a disc menu the bar only for the exit question or a pause: it
+		// covered the menu's own buttons
+		int show_osd = p.state == ST_STOP || (t < p.osd_until && !(menu && p.state == ST_PLAY && !p.confirm_exit));
 		if (show_osd && (p.dirty || t - osd_built >= 0.25))
 		{
 			osd_info_t info;

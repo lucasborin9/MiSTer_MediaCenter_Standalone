@@ -3433,6 +3433,9 @@ static int wait_key(void)
 {
 	while (!quit_requested)
 	{
+#ifdef MC_CORE_LINK
+		if (cl_osd_screen()) return KEY_REFRESH; // the caller draws its screen again
+#endif
 		int code = input_key(now_seconds());
 		if (code) return code;
 		usleep(20000);
@@ -4831,6 +4834,9 @@ static int wait_key_for(double secs)
 	double end = now_seconds() + secs;
 	while (!quit_requested && now_seconds() < end)
 	{
+#ifdef MC_CORE_LINK
+		if (cl_osd_screen()) return KEY_REFRESH;
+#endif
 		int code = input_key(now_seconds());
 		if (code) return code;
 		usleep(20000);
@@ -5219,8 +5225,21 @@ static int run_browser(void)
 		if (sel >= num_sources) sel = 0;
 		draw_browser(TR("Scegli la sorgente"), labels, NULL, num_sources, sel, NULL);
 
+#ifdef MC_CORE_LINK
+		// MMC_Core: no Main starts the player for a disc, so it looks at the
+		// drive itself, once a second, and plays a disc as it goes in
+		int code = 0;
+		while (!code && !quit_requested)
+		{
+			if (cl_disc_new()) code = CL_KEY_DISC;
+			else code = wait_key_for(1.0);
+		}
+		if (!code) break;
+		if (code == CL_KEY_DISC) goto disc;
+#else
 		int code = wait_key();
 		if (!code) break;
+#endif
 		code = menu_nav(code, &sel, num_sources, 1);
 		if (!code) continue;
 		if (code == KEY_TAB || code == KEY_ESC)
@@ -5247,6 +5266,9 @@ static int run_browser(void)
 		}
 		if (!sources[sel].path[0])
 		{
+#ifdef MC_CORE_LINK
+		disc:
+#endif
 			if (play_disc_in_drive(NULL))
 			{
 				draw_browser(TR("Scegli la sorgente"), labels, NULL, num_sources, sel, NULL);

@@ -31,10 +31,11 @@
 //   16  magic 0x4D4D4343 ("MMCC")
 //   17  the last sequence number read from word 1
 //   18  joystick 0 (hps_io joystick_0: [3:0] right, left, down, up, then the
-//       buttons named in CONF_STR: A, B, X, Y, L, R, Select, Start)
+//       buttons named in CONF_STR: A, B, X, Y, L, R, Select, Start, ZL, ZR)
 //   19  [10:0] ps2_key (bit 10 toggles at every key event, bit 9 pressed,
 //       [8:0] scan code with bit 8 = extended)
 //   20  [0] PAL  [1] interlaced  [2] scaled  [3] scandoubler (31 kHz)
+//       [4] toggles at each OSD "Settings", [5] at each OSD "CRT Adjust"
 //   21  polls done (a counter)
 //   22-31  0
 module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
@@ -57,6 +58,7 @@ module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 	input      [31:0] joy,
 	input      [10:0] ps2_key,
 	input       [3:0] mode,
+	input       [1:0] osd,
 
 	// from the player
 	output reg        on = 0,
@@ -102,7 +104,7 @@ always @(*) begin
 	case(tx)
 		0: begin lo = MAGIC_OUT; hi = seq; end
 		1: begin lo = joy; hi = {21'd0, ps2_key}; end
-		2: begin lo = {28'd0, mode}; hi = polls; end
+		2: begin lo = {26'd0, osd, mode}; hi = polls; end
 		default: ;
 	endcase
 end
