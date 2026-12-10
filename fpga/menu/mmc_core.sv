@@ -28,10 +28,9 @@
 // - HDMI through the core's own frame buffer outputs (MISTER_FB): the scaler
 //   reads the player's pages straight from DDR, as with the menu core.
 //
-// FIT TRIAL (step 1): the frame buffer and the picture settings still come
-// from the Main's registers (status, LFB_*) as in the menu core, so that
-// nothing is optimised away. Step 2 replaces them with the control block in
-// DDR written by the player (mc_ctl).
+// The picture settings come from the player through a control block in DDR
+// (mc_ctl.sv, at 0x23D00000), not from the Main: the official Main knows
+// nothing about MiSTer MediaCenter.
 
 module emu
 (
@@ -111,31 +110,77 @@ pll_acc pll_acc
 	.locked()
 );
 
-/////////////////////   PICTURE SETTINGS   ///////////////////
-// Step 1: from the Main's registers, as in the menu core (see the top).
+/////////////////////   DDR   ///////////////////
+// mc_out (the 15 kHz output) shares the DDR port with mc_ctl (the control
+// block), mc_zc (zero-copy) and mc_acc (the accelerator), mc_out first. No
+// clearing master here: the bus is always theirs.
 
-wire        FB        = status[5];
-wire        WIDE      = status[9];
-wire  [9:0] RATIO     = status[45:36];
-wire        PILLAR    = status[46];
-wire        CROP      = status[47];
-wire        FIELDS    = status[10];
-wire signed [4:0] ADJ_HSIZE = status[15:11];
-wire signed [5:0] ADJ_HPOS  = status[21:16];
-wire signed [4:0] ADJ_VSIZE = status[26:22];
-wire signed [4:0] ADJ_VPOS  = status[31:27];
-wire  [2:0] CRT_MODE  = status[34:32];
-wire        VFILTER   = status[35];
-wire        MENU_PAL  = status[4];
+wire [28:0] fb_addr, ctl_addr, zc_addr, acc_addr, bus_addr;
+wire  [7:0] fb_burst, ctl_burst, zc_burst, acc_burst, bus_burst;
+wire [63:0] ctl_din, zc_din, acc_din, bus_din;
+wire        fb_rd, fb_idle, bus_idle;
+wire        ctl_rd, ctl_we, ctl_want, ctl_idle, ctl_grant, ctl_ready;
+wire        zc_rd, zc_we, zc_want, zc_idle, zc_grant, zc_ready;
+wire        acc_rd, acc_we, acc_want, acc_idle, acc_grant, acc_ready;
+wire        fb_grant, fb_ready, bus_rd, bus_we;
 
-wire  [5:0] fbc_fmt    = LFB_FMT;
-wire [31:0] fbc_base   = LFB_BASE;
-wire [11:0] fbc_width  = LFB_WIDTH;
-wire [11:0] fbc_height = LFB_HEIGHT;
-wire [13:0] fbc_stride = LFB_STRIDE;
-// picture aspect for the HDMI scaler (0: the whole screen)
-wire [11:0] fbc_arx    = 0;
-wire [11:0] fbc_ary    = 0;
+/////////////////////   PICTURE SETTINGS (control block)   ///////////////////
+
+wire        FB, WIDE, PILLAR, CROP, FIELDS, VFILTER, MENU_PAL;
+wire  [9:0] RATIO;
+wire  [2:0] CRT_MODE;
+wire signed [4:0] ADJ_HSIZE, ADJ_VSIZE, ADJ_VPOS;
+wire signed [5:0] ADJ_HPOS;
+
+wire  [5:0] fbc_fmt;
+wire [31:0] fbc_base;
+wire [11:0] fbc_width, fbc_height, fbc_arx, fbc_ary;
+
+reg         PAL = 0, ILACE = 0, SCALED = 0; // set by the video timing below
+reg   [3:0] out_mode;
+wire [13:0] fbc_stride;
+
+
+mc_ctl mc_ctl
+(
+	.clk(clk_sys),
+	.ddr_addr(ctl_addr),
+	.ddr_burst(ctl_burst),
+	.ddr_rd(ctl_rd),
+	.ddr_we(ctl_we),
+	.ddr_din(ctl_din),
+	.ddr_busy(DDRAM_BUSY),
+	.ddr_dout(DDRAM_DOUT),
+	.ddr_dout_ready(ctl_ready),
+	.grant(ctl_grant),
+	.want(ctl_want),
+	.idle(ctl_idle),
+
+	.joy(joystick_0),
+	.ps2_key(ps2_key),
+	.mode(out_mode),
+
+	.on(FB),
+	.fields(FIELDS),
+	.wide(WIDE),
+	.pillar(PILLAR),
+	.crop(CROP),
+	.vfilter(VFILTER),
+	.crt_mode(CRT_MODE),
+	.menu_pal(MENU_PAL),
+	.ratio(RATIO),
+	.fmt(fbc_fmt),
+	.base(fbc_base),
+	.width(fbc_width),
+	.height(fbc_height),
+	.stride(fbc_stride),
+	.arx(fbc_arx),
+	.ary(fbc_ary),
+	.adj_hsize(ADJ_HSIZE),
+	.adj_hpos(ADJ_HPOS),
+	.adj_vsize(ADJ_VSIZE),
+	.adj_vpos(ADJ_VPOS)
+);
 
 /////////////////////   HDMI: the core's frame buffer   ///////////////////
 
@@ -149,33 +194,10 @@ assign FB_FORCE_BLANK = 0;
 assign VIDEO_ARX      = {1'b0, fbc_arx};
 assign VIDEO_ARY      = {1'b0, fbc_ary};
 
-/////////////////////   DDR   ///////////////////
-// mc_out (the 15 kHz output) shares the DDR port with mc_zc (zero-copy) and
-// mc_acc (the accelerator), mc_out first. No clearing master here, so the
-// bus belongs to them whenever the frame buffer is on.
-
-reg fb_own = 0;
-wire bus_idle;
-always @(posedge clk_sys) begin
-	reg fb_req;
-
-	fb_req <= FB;
-	if(fb_req) fb_own <= 1;
-	else if(bus_idle) fb_own <= 0;
-end
-
-wire [28:0] fb_addr, zc_addr, acc_addr, bus_addr;
-wire  [7:0] fb_burst, zc_burst, acc_burst, bus_burst;
-wire [63:0] zc_din, acc_din, bus_din;
-wire        fb_rd, fb_idle;
-wire        zc_rd, zc_we, zc_want, zc_idle, zc_grant, zc_ready;
-wire        acc_rd, acc_we, acc_want, acc_idle, acc_grant, acc_ready;
-wire        fb_grant, fb_ready, bus_rd, bus_we;
-
 mc_zc mc_zc
 (
 	.clk(clk_sys),
-	.enable(fb_own & FB),
+	.enable(FB),
 	.ddr_addr(zc_addr),
 	.ddr_burst(zc_burst),
 	.ddr_rd(zc_rd),
@@ -194,7 +216,7 @@ mc_acc mc_acc
 	.clk(clk_acc),
 	.clk_par(clk_par),
 	.clk_bus(clk_sys),
-	.enable(fb_own & FB),
+	.enable(FB),
 	.ddr_addr(acc_addr),
 	.ddr_burst(acc_burst),
 	.ddr_rd(acc_rd),
@@ -208,16 +230,25 @@ mc_acc mc_acc
 	.idle(acc_idle)
 );
 
-mc_bus mc_bus
+mc_bus4 mc_bus
 (
 	.clk(clk_sys),
-	.own(fb_own),
+	.own(1'b1),
 	.m_addr(fb_addr),
 	.m_burst(fb_burst),
 	.m_rd(fb_rd),
 	.m_idle(fb_idle),
 	.m_grant(fb_grant),
 	.m_ready(fb_ready),
+	.c_addr(ctl_addr),
+	.c_burst(ctl_burst),
+	.c_rd(ctl_rd),
+	.c_we(ctl_we),
+	.c_din(ctl_din),
+	.c_want(ctl_want),
+	.c_idle(ctl_idle),
+	.c_grant(ctl_grant),
+	.c_ready(ctl_ready),
 	.z_addr(zc_addr),
 	.z_burst(zc_burst),
 	.z_rd(zc_rd),
@@ -258,7 +289,9 @@ assign DDRAM_DIN      = bus_din;
 
 localparam lfsr_n = 63;
 
-reg  PAL = 0, ILACE = 0, SCALED = 0;
+// the 15 kHz mode really produced, for the player (control block word 20)
+always @(posedge clk_sys) out_mode <= {forced_scandoubler, SCALED, ILACE, PAL};
+
 wire fb_ok = FB && (fbc_fmt[2:0] == 3'b110 || (fbc_fmt[5] && fbc_fmt[2:0] == 3'b100)) && fbc_width && fbc_height;
 wire force_mode = fb_ok && !forced_scandoubler && CRT_MODE >= 3'd1 && CRT_MODE <= 3'd4;
 wire std_pal = (fbc_height == 576 || fbc_height == 288) ? 1'b1 :
