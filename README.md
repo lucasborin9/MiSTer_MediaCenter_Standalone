@@ -1,4 +1,9 @@
-# MiSTer MediaCenter (MMC)
+# MiSTer MediaCenter (MMC): Standalone (experimental)
+
+> **This is an experiment, not the real MiSTer MediaCenter.** It tests MMC as a normal
+> core (`_Utility/MMC_Core`) plus a helper program, running on the **official** MiSTer Main
+> instead of a forked one. It has no releases. For the working player, use
+> [MiSTer MediaCenter](https://github.com/lucasborin9/MiSTer_MediaCenter).
 
 **English** · [Italiano](README_IT.md) · [Português (Brasil)](README_PT.md)
 

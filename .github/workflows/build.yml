@@ -5,7 +5,7 @@ on:
   push:
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
@@ -91,63 +91,7 @@ jobs:
             Scripts/Mister_Media_Center.sh
             Scripts/Update_Mister_Media_Center.sh
 
-      # The menu core is compiled by fpga.yml (Quartus, only when fpga/ changes).
-      # The release takes the core builds the user tested, by their run ids:
-      # the fit changes with the build date (sys/build_id.tcl), so a new build
-      # of the same sources can miss timing. Both runs are this fork's own
-      # (artifacts kept until 2027-03-09: release before then, or rebuild).
-      # RGB: fpga.yml run 48332330163, the same bytes as the upstream 4.6.2/
-      # 4.6.3 core (fpga_seeds.yml run 44939202072, seed 16).
-      # Y/C: fpga_yc.yml run 48332330297, seed 2, the only seed that meets
-      # setup and hold in every corner.
-      - name: Fetch the RGB menu core
-        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
-        uses: dawidd6/action-download-artifact@v6
-        with:
-          workflow: fpga.yml
-          run_id: 48332330163
-          name: mediacenter_rbf
-          path: rbf
-
-      - name: Fetch the Y/C menu core
-        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
-        uses: dawidd6/action-download-artifact@v6
-        with:
-          workflow: fpga_yc.yml
-          run_id: 48332330297
-          name: mediacenter_yc_rbf_seed2
-          path: rbf
-
-      - name: Package release
-        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
-        run: |
-          mkdir -p pkg/linux pkg/Scripts pkg/_Utility
-          # the core tested on the MiSTer, byte for byte
-          echo "4e9b7bb85f167409ec1c2f5157a112a8  rbf/menu_mediacenter.rbf" | md5sum -c
-          cp rbf/menu_mediacenter.rbf pkg/linux/menu_mediacenter.rbf
-          # the Y/C (S-Video / composite) core, loaded by the Main with vga_mode=svideo or cvbs
-          echo "69099a856eaab8c1ecfba7359c052c83  rbf/menu_mediacenter_yc_seed2.rbf" | md5sum -c
-          cp rbf/menu_mediacenter_yc_seed2.rbf pkg/linux/menu_mediacenter_yc.rbf
-          mkdir -p pkg/dvdcss
-          # libdvdcss for protected DVDs, kept in the repository (dvdcss/)
-          cp dvdcss/libdvdcss.so.2 pkg/dvdcss/
-          cp bin/MiSTer_MediaCenter pkg/
-          cp bin/mediacenter pkg/linux/
-          cp Scripts/Mister_Media_Center.sh pkg/Scripts/
-          cp Scripts/Update_Mister_Media_Center.sh pkg/Scripts/
-          # MMC in the OSD core list (opened by the MiSTer_MediaCenter Main)
-          cp _Utility/Mister_Media_Center.mgl pkg/_Utility/
-          cp LICENSE pkg/linux/mediacenter-LICENSE
-          # the MiSTer.ini lines to copy (not a MiSTer.ini: it would replace the user's)
-          cp docs/MMC_MiSTer_ini.txt pkg/
-          (cd pkg && zip -r ../MiSTer_MediaCenter.zip .)
-          echo "VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
-
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: MiSTer MediaCenter ${{ env.VERSION }}
-          files: MiSTer_MediaCenter.zip
-          body_path: RELEASE_NOTES.md
+      # MiSTer MediaCenter Standalone (experimental): this repository never
+      # publishes releases, so nothing here can be mistaken for the real MMC.
+      # The release steps of the original repository were removed; the
+      # builds above are kept as artifacts for testing.
