@@ -91,6 +91,18 @@ jobs:
             Scripts/Mister_Media_Center.sh
             Scripts/Update_Mister_Media_Center.sh
 
+      # The same player for MMC_Core (the normal core on the official Main):
+      # mediacenter_core and its helper go to /media/fat/linux/
+      - name: Build MediaCenter player for MMC_Core
+        run: make mediacenter_core FFMPEG="$PWD/ffmpeg-arm" DVDNAV="$PWD/dvdnav-arm" XMP="$PWD/xmp-arm" MC_BUILD="${{ github.run_number }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediacenter_core_arm
+          path: |
+            bin/mediacenter_core
+            tools/mediacenter/mmc_core_helper.sh
+
       # MiSTer MediaCenter Standalone (experimental): this repository never
       # publishes releases, so nothing here can be mistaken for the real MMC.
       # The release steps of the original repository were removed; the

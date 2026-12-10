@@ -38,6 +38,12 @@ static double video_aspect = 4.0 / 3.0;
 
 #include "accel.c"
 
+#ifdef MC_CORE_LINK
+// MiSTer MediaCenter Standalone: the player drives MMC_Core itself (no
+// MiSTer_MediaCenter Main); see core_link.c
+#include "core_link.c"
+#endif
+
 #define MC_AUDIO_RATE 48000
 #define MC_AUDIO_LEAD 0.3
 // Sound sent ahead of the picture (seconds): MC_AUDIO_LEAD, more for the
@@ -1383,7 +1389,12 @@ static void fb_present_paged(void)
 		keep = (pic_fields || frame <= 0) ? 0.065 : 1.5 * frame;
 	}
 	slot_free[(fb_page + fb_pages - 1) % fb_pages] = t + keep;
+#ifdef MC_CORE_LINK
+	(void)n;
+	if (cl_cmd(cmd))
+#else
 	if (fb_cmd_fd < 0 || write(fb_cmd_fd, cmd, n) != n)
+#endif
 	{
 		// Main does not take it: back to a single page
 		fb_page = 0;
@@ -1398,6 +1409,10 @@ static void fb_present_paged(void)
 // the decoder has both cores. A Main that does not know it ignores it.
 static void main_idle(int on)
 {
+#ifdef MC_CORE_LINK
+	(void)on; // the official Main does not rest
+	return;
+#endif
 	if (fb_cmd_fd < 0) fb_cmd_fd = open("/dev/MiSTer_cmd", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 	char cmd[24];
 	int n = snprintf(cmd, sizeof(cmd), "fb_cmd3 idle %d\n", on ? 1 : 0);
@@ -1775,6 +1790,12 @@ static void fb_native_fmt(int w, int h, double aspect, int yuv)
 	}
 	else
 	{
+#ifdef MC_CORE_LINK
+		char cmd[96];
+		if (w) snprintf(cmd, sizeof(cmd), "fb_cmd3 %s %d %d %d 1000\n", yuv ? "422 0" : "8888 1", w, h, (int)(aspect * 1000 + 0.5));
+		else snprintf(cmd, sizeof(cmd), "fb_cmd3 default\n");
+		int ok = !cl_cmd(cmd);
+#else
 		int fd = open("/dev/MiSTer_cmd", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0)
 		{
@@ -1787,6 +1808,7 @@ static void fb_native_fmt(int w, int h, double aspect, int yuv)
 		else snprintf(cmd, sizeof(cmd), "fb_cmd3 default\n");
 		int ok = write(fd, cmd, strlen(cmd)) > 0;
 		close(fd);
+#endif
 
 		// Main applies the mode in its own loop: wait for Linux to report it
 		// (longer just after a CRT mode change, which keeps the Main busy).
@@ -4330,6 +4352,9 @@ static int crt_mode_now(void)
 
 static int crt_write(const char *cmd)
 {
+#ifdef MC_CORE_LINK
+	return cl_cmd(cmd);
+#endif
 	int fd = open("/dev/MiSTer_cmd", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) return -1;
 	int n = (int)strlen(cmd);
@@ -5665,6 +5690,12 @@ int main(int argc, char *argv[])
 		return 0;
 	}
 
+#ifdef MC_CORE_LINK
+	// MMC_Core: the frame buffer and the control block before anything else,
+	// the controller and the keyboard from the core
+	if (cl_init()) return 1;
+	input_hook = cl_input;
+#endif
 	if (fb_open_pages(0))
 	{
 		fprintf(stderr, "mediacenter: 32-bit /dev/fb0 not available\n");
@@ -5687,5 +5718,8 @@ int main(int argc, char *argv[])
 	fb_clear();
 	fb_close();
 	if (input_fd >= 0) close(input_fd);
+#ifdef MC_CORE_LINK
+	cl_exit();
+#endif
 	return rc;
 }

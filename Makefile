@@ -153,3 +153,19 @@ $(MEDIACENTER): tools/mediacenter/mediacenter.c tools/mediacenter/dvd.c tools/me
 		-Wl,-Bdynamic -ldl -lm -lpthread
 	$(Q)cp $@ $@.elf
 	$(Q)$(STRIP) $@
+
+# MiSTer MediaCenter Standalone: the same player for MMC_Core (the normal
+# core on the official Main), driving the core itself (core_link.c)
+MEDIACENTER_CORE = $(BUILDDIR)/mediacenter_core
+
+.PHONY: mediacenter_core
+mediacenter_core: $(MEDIACENTER_CORE)
+
+$(MEDIACENTER_CORE): $(MEDIACENTER) tools/mediacenter/core_link.c
+	@mkdir -p $(BUILDDIR)
+	$(Q)$(info $@)
+	$(Q)$(CC) -O2 -fno-tree-vectorize -g -Wall -std=gnu99 -DMC_CORE_LINK -DMC_BUILD='"$(MC_BUILD)"' -I$(FFMPEG)/include -I$(DVDNAV)/include -I$(XMP)/include -o $@ tools/mediacenter/mediacenter.c \
+		-L$(FFMPEG)/lib -L$(DVDNAV)/lib -L$(XMP)/lib -Wl,-Bstatic -lxmp -ldvdnav -ldvdread -lavformat -lavcodec -lswscale -lswresample -lavutil \
+		-Wl,-Bdynamic -ldl -lm -lpthread
+	$(Q)cp $@ $@.elf
+	$(Q)$(STRIP) $@
