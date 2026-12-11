@@ -24,7 +24,7 @@
 
 | File | On the SD card |
 | --- | --- |
-| `MMC_Core_20261210.rbf` | `/media/fat/_Utility/` |
+| `MMC_Core_20261211.rbf` | `/media/fat/_Utility/` |
 | `mediacenter_core`, `mmc_core_helper.sh` | `/media/fat/MMC_Core/` |
 | `MMC_Core_setup.sh` | `/media/fat/Scripts/` |
 | `libdvdcss.so.2` | `/media/fat/dvdcss/` |
