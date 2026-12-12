@@ -306,6 +306,22 @@ static int console_fd = -1; // see console_take
 static const char *volatile stage = "start";
 #define STAGE(name) do { stage = (name); fprintf(stderr, "vcd_player: %s\n", stage); } while (0)
 
+// The timestamped log (log_start in mediacenter.c): stdout and stderr go
+// into a pipe (log_in its read end, non-blocking) and a thread writes each
+// line with its time into the log itself (log_out). -1 when not in use.
+static int log_out = -1, log_in = -1;
+
+// On a crash the thread dies with the player: what is still in the pipe
+// goes straight into the log, without times (async-signal-safe).
+static void log_crash_drain(void)
+{
+	if (log_in < 0 || log_out < 0) return;
+	char b[512];
+	ssize_t n;
+	while ((n = read(log_in, b, sizeof(b))) > 0)
+		if (write(log_out, b, (size_t)n) < 0) break;
+}
+
 static void on_crash(int sig, siginfo_t *info, void *ctx)
 {
 	char msg[200];
@@ -319,7 +335,8 @@ static void on_crash(int sig, siginfo_t *info, void *ctx)
 #endif
 	int n = snprintf(msg, sizeof(msg), "vcd_player: crashed (signal %d) during: %s pc=%08lx lr=%08lx addr=%p\n",
 		sig, stage, pc, lr, info ? info->si_addr : NULL);
-	if (n > 0 && write(2, msg, n) < 0) n = 0;
+	log_crash_drain();
+	if (n > 0 && write(log_out >= 0 ? log_out : 2, msg, n) < 0) n = 0;
 	if (console_fd >= 0) ioctl(console_fd, KDSETMODE, KD_TEXT);
 	_exit(128 + sig);
 }
@@ -1518,7 +1535,7 @@ static int input_key(double now)
 		if (ev.type == EV_KEY && ev.value == 1)
 		{
 			// in the log, to tell what arrived when something happens by itself
-			fprintf(stderr, "vcd_player: tasto %d a %.1f s\n", ev.code, now);
+			fprintf(stderr, "vcd_player: key %d at %.1f s\n", ev.code, now);
 			return ev.code;
 		}
 	}

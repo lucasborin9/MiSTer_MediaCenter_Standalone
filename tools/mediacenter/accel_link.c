@@ -471,7 +471,7 @@ static int al_wait(const acc_buf_t *b)
 			{
 				acc.hooks.parse = 2;
 				acc_parse_err = 1;
-				printf("mediacenter: diag acceleratore: errore nel lettore CABAC dell'FPGA, torno all'ARM dalla prossima immagine IDR\n");
+				printf("mediacenter: diag accelerator: error in the FPGA's CABAC reader, back to the ARM from the next IDR picture\n");
 			}
 			if (pics != al.last_pics)
 			{
@@ -541,7 +541,7 @@ static int al_open(char *why, size_t why_len)
 		snprintf(why, why_len, "the core does not answer (a core without the accelerator)");
 		// what the core left in the mailbox (16 "ACOK", 17 session, 18-20)
 		volatile uint32_t *m = al.mb;
-		printf("mediacenter: diag acceleratore mailbox: player %08x %08x %08x %08x %08x, core %08x %08x %08x %08x %08x\n",
+		printf("mediacenter: diag accelerator mailbox: player %08x %08x %08x %08x %08x, core %08x %08x %08x %08x %08x\n",
 			m[0], m[1], m[2], m[3], m[4], m[16], m[17], m[18], m[19], m[20]);
 		// the core may still look: the mailbox says nobody is there
 		al.mb[0] = 0;
@@ -619,7 +619,7 @@ static void acc_try(AVCodecContext *ctx, const AVStream *st)
 	char why[96];
 	if (zcp_map())
 	{
-		printf("mediacenter: diag acceleratore: spento (zero-copy non disponibile)\n");
+		printf("mediacenter: diag accelerator: off (zero-copy not available)\n");
 		return;
 	}
 	zcp_pin();
@@ -627,7 +627,7 @@ static void acc_try(AVCodecContext *ctx, const AVStream *st)
 	double t0 = now_seconds();
 	if (al_open(why, sizeof(why)))
 	{
-		printf("mediacenter: diag acceleratore: spento (%s)\n", why);
+		printf("mediacenter: diag accelerator: off (%s)\n", why);
 		al.pinned = 0;
 		zcp_unpin();
 		return;
@@ -649,7 +649,7 @@ static void acc_try(AVCodecContext *ctx, const AVStream *st)
 	for (int i = 0; i < 40 && !(al.mb[20] & 0x10000); i++) usleep(500);
 	if (rs && !(al.mb[20] & 0x100000))
 	{
-		printf("mediacenter: diag acceleratore: spento (%dx%d: il core non sa ridimensionare, serve il core nuovo)\n", w, h);
+		printf("mediacenter: diag accelerator: off (%dx%d: the core cannot resize, a newer core is needed)\n", w, h);
 		al_close();
 		al.pinned = 0;
 		zcp_unpin();
@@ -667,12 +667,12 @@ static void acc_try(AVCodecContext *ctx, const AVStream *st)
 	acc_parse_err = 0;
 	acc_attach(ctx);
 	memset(&zd, 0, sizeof(zd));
-	printf("mediacenter: diag acceleratore: acceso (anello %s, scritto direttamente %s, svuotamento L2 %s, sessione %u, pronto in %.0f ms, deblocking %s, CABAC %s)\n",
-		al.so ? "fuori da Linux" : "nella memoria del lettore",
-		acc.copy_only ? "no (MC_ACC_COPY)" : al.so ? "no" : al_ring_ok() ? "si" : "no (seconda mappatura non riuscita)",
-		al.l2 ? "si" : "NO", (unsigned)al.fsess, 1000 * (now_seconds() - t0),
-		acc.hooks.deblock ? "nell'FPGA" : (dbk_core ? "spento (MC_NODEBLOCK)" : "no (core senza filtro)"),
-		acc.hooks.parse ? "nell'FPGA" : (par_core ? "sull'ARM (MC_NOCABAC)" : "sull'ARM (core senza acc_parse)"));
+	printf("mediacenter: diag accelerator: on (ring %s, written directly %s, L2 flush %s, session %u, ready in %.0f ms, deblocking %s, CABAC %s)\n",
+		al.so ? "outside Linux" : "in the player's memory",
+		acc.copy_only ? "no (MC_ACC_COPY)" : al.so ? "no" : al_ring_ok() ? "yes" : "no (second mapping failed)",
+		al.l2 ? "yes" : "NO", (unsigned)al.fsess, 1000 * (now_seconds() - t0),
+		acc.hooks.deblock ? "in the FPGA" : (dbk_core ? "off (MC_NODEBLOCK)" : "no (core without the filter)"),
+		acc.hooks.parse ? "in the FPGA" : (par_core ? "on the ARM (MC_NOCABAC)" : "on the ARM (core without acc_parse)"));
 }
 
 // After the decoder and all its pictures are gone.
@@ -694,10 +694,10 @@ static void acc_diag(double t)
 	if (t - al.w.start < 10) return;
 	unsigned sent = acc.pics_sent - al.w.sent, fp_n = al.fp_n - al.w.fp_n, shown = al.shown - al.w.shown;
 	if (dd.on)
-		printf("mediacenter: diag acceleratore %.0f s: inviate %u immagini (%.0f KB l'una, scritte direttamente nell'anello %.0f%%, "
-			"invio %.1f ms, %u attese dell'anello), "
-			"FPGA %.1f ms tra due immagini (senza comandi %.1f ms, attesa memoria %.1f ms), "
-			"disegnate %u (attesa media %.1f ms), in ritardo %u, perse %u, slot al massimo %d\n",
+		printf("mediacenter: diag accelerator %.0f s: sent %u pictures (%.0f KB each, written directly into the ring %.0f%%, "
+			"sending %.1f ms, %u ring waits), "
+			"FPGA %.1f ms between two pictures (no commands %.1f ms, memory wait %.1f ms), "
+			"drawn %u (average wait %.1f ms), late %u, lost %u, most slots %d\n",
 			mc.clock, sent, sent ? (double)(acc.words_sent - al.w.words) * 4 / 1024 / sent : 0,
 			acc.words_sent > al.w.words ? 100.0 * (acc.words_direct - al.w.direct) / (acc.words_sent - al.w.words) : 0,
 			sent ? 1000 * (acc.send_time - al.w.send) / sent : 0, al.ring_waits - al.w.ring_waits,
@@ -723,19 +723,19 @@ static void acc_diag(double t)
 static void acc_report(void)
 {
 	if (!acc.pics_sent && !al.shown && !al.lost) return;
-	printf("mediacenter: diag acceleratore: inviate %u immagini (%.0f KB l'una, scritte direttamente nell'anello %.0f%%, "
-		"invio %.1f ms, %u attese dell'anello per %.1f s), "
-		"FPGA %.1f ms tra due immagini (senza comandi %.1f ms, attesa memoria %.1f ms), disegnate %u (attesa media %.1f ms), "
-		"in ritardo %u, perse %u, scartate dopo un salto %u, slot al massimo %d, CABAC %s%s%s\n",
+	printf("mediacenter: diag accelerator: sent %u pictures (%.0f KB each, written directly into the ring %.0f%%, "
+		"sending %.1f ms, %u ring waits for %.1f s), "
+		"FPGA %.1f ms between two pictures (no commands %.1f ms, memory wait %.1f ms), drawn %u (average wait %.1f ms), "
+		"late %u, lost %u, dropped after a seek %u, most slots %d, CABAC %s%s%s\n",
 		acc.pics_sent, acc.pics_sent ? (double)acc.words_sent * 4 / 1024 / acc.pics_sent : 0,
 		acc.words_sent ? 100.0 * acc.words_direct / acc.words_sent : 0,
 		acc.pics_sent ? 1000 * acc.send_time / acc.pics_sent : 0, al.ring_waits, al.ring_wait_t,
 		al.fp_n ? al.fp_since / al.fp_n / ACC_KHZ : 0, al.fp_n ? al.fp_starve / al.fp_n / ACC_KHZ : 0,
 		al.fp_n ? al.fp_mwait / al.fp_n / ACC_KHZ : 0, al.shown, al.shown ? 1000 * al.wait_t / al.shown : 0,
 		al.late, al.lost, acc.pics_dropped, acc.slots_peak,
-		acc_parse_err ? (acc.hooks.parse ? "nell'FPGA, errore: all'ARM dalla prossima IDR" : "nell'FPGA, poi all'ARM dopo un errore") :
-		acc.hooks.parse ? "nell'FPGA" : "sull'ARM",
-		acc.failed ? "; spento: " : "", acc.failed ? acc.why : "");
+		acc_parse_err ? (acc.hooks.parse ? "in the FPGA, error: on the ARM from the next IDR" : "in the FPGA, then on the ARM after an error") :
+		acc.hooks.parse ? "in the FPGA" : "on the ARM",
+		acc.failed ? "; off: " : "", acc.failed ? acc.why : "");
 }
 
 // The core's zero-copy block can also narrow by 2:1 (1920 on a 960 frame
@@ -774,7 +774,7 @@ static int acc_ovl_prepare(void)
 		if (!ao.map || !ao.shadow || !ao.line)
 		{
 			ao.failed = 1;
-			printf("mediacenter: diag comandi sopra l'acceleratore: memoria per il core non disponibile, li mescola il ARM\n");
+			printf("mediacenter: diag controls over the accelerator: no memory for the core, the ARM blends them\n");
 			return 0;
 		}
 	}

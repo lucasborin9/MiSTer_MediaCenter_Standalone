@@ -282,7 +282,7 @@ static int sub_load_file(const char *path, const char *lang)
 	if (len >= 3 && !memcmp(s, "\xEF\xBB\xBF", 3)) { s += 3; len -= 3; }
 	if (len >= 2 && (!memcmp(s, "\xFF\xFE", 2) || !memcmp(s, "\xFE\xFF", 2)))
 	{
-		fprintf(stderr, "mediacenter: sottotitoli %s in UTF-16: non letti\n", path);
+		fprintf(stderr, "mediacenter: subtitles %s in UTF-16: not read\n", path);
 		free(buf);
 		return -1;
 	}
@@ -296,7 +296,7 @@ static int sub_load_file(const char *path, const char *lang)
 	else sub_parse_srt(tr, s, utf8);
 	free(buf);
 	if (!tr->n) { free(tr->cue); memset(tr, 0, sizeof(*tr)); return -1; }
-	printf("mediacenter: sottotitoli %s: %d righe%s\n", path, tr->n, utf8 ? "" : " (codifica Windows)");
+	printf("mediacenter: subtitles %s: %d lines%s\n", path, tr->n, utf8 ? "" : " (Windows encoding)");
 	sub_n++;
 	return 0;
 }
@@ -380,7 +380,7 @@ static void sub_open(const char *path, char *keep)
 		AVDictionaryEntry *l = av_dict_get(st->metadata, "language", NULL, 0);
 		if (l && strcmp(l->value, "und")) snprintf(tr->lang, sizeof(tr->lang), "%s", l->value);
 		keep[i] = 1;
-		printf("mediacenter: sottotitoli nel file: flusso %u, %s%s%s\n", i, avcodec_get_name(st->codecpar->codec_id),
+		printf("mediacenter: subtitles in the file: stream %u, %s%s%s\n", i, avcodec_get_name(st->codecpar->codec_id),
 			tr->lang[0] ? ", " : "", tr->lang);
 	}
 	const char *want = getenv("MC_SUB_LANG");
@@ -399,7 +399,7 @@ static void sub_open(const char *path, char *keep)
 		for (int i = ext; i < sub_n && sub_cur < 0; i++)
 			if (sub_tr[i].def) sub_cur = i;
 	}
-	if (sub_n) printf("mediacenter: sottotitoli: %d tracce, all'inizio %d\n", sub_n, sub_cur + 1);
+	if (sub_n) printf("mediacenter: subtitles: %d tracks, at the start %d\n", sub_n, sub_cur + 1);
 	sub_update_label();
 }
 
@@ -481,7 +481,7 @@ static void sub_next(void)
 	if (!sub_n) return;
 	sub_cur = sub_cur + 1 >= sub_n ? -1 : sub_cur + 1;
 	sub_update_label();
-	printf("mediacenter: sottotitoli: %d\n", sub_cur + 1);
+	printf("mediacenter: subtitles: %d\n", sub_cur + 1);
 }
 
 // Draws the text at the bottom of the layer of the controls: the font of the

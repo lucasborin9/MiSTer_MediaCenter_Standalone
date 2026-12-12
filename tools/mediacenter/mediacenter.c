@@ -541,7 +541,7 @@ static int media_open(const char *path)
 		AVDictionaryEntry *lang = av_dict_get(mc.fmt->streams[mc.audio_tracks[t]]->metadata, "language", NULL, 0);
 		if (lang && lang_is(lang->value, want))
 		{
-			if (t != mc.audio_track) printf("mediacenter: traccia audio %d (%s) come da MC_AUDIO_LANG\n", t + 1, lang->value);
+			if (t != mc.audio_track) printf("mediacenter: audio track %d (%s) as MC_AUDIO_LANG asks\n", t + 1, lang->value);
 			mc.audio_track = t;
 			break;
 		}
@@ -885,8 +885,8 @@ static void dec_diag_add(double t0, double t1, int skipping, int size)
 	{
 		double rate = dd.w_pkts ? 8 * dd.w_bytes / (dd.w_pkts * dd.budget) : 0;
 		if (rate > dd.rate_max) dd.rate_max = rate;
-		printf("mediacenter: diag decoder %.0f s: %d immagini decodificate, media %.1f ms, peggiore %.1f ms, %d oltre %.1f ms, "
-			"%d saltate per recuperare; mostrate %d, scartate in ritardo %d; picchi oltre %.1f ms %d, serie piu' lunga oltre %.1f ms %d; "
+		printf("mediacenter: diag decoder %.0f s: %d pictures decoded, average %.1f ms, worst %.1f ms, %d over %.1f ms, "
+			"%d skipped to catch up; shown %d, dropped late %d; peaks over %.1f ms %d, longest run over %.1f ms %d; "
 			"bitrate video %.2f Mbit/s\n",
 			mc.clock, dd.w_n, dd.w_n ? 1000 * dd.w_sum / dd.w_n : 0, 1000 * dd.w_max, dd.w_over, 1000 * dd.budget,
 			dd.w_skipped, frames_shown - dd.w_shown, frames_dropped - dd.w_dropped,
@@ -935,8 +935,8 @@ static void loop_diag_round(double t, double round)
 	if (round > dd.budget) { ld.slow++; ld.s_slow++; }
 	if (round > ld.round_max) ld.round_max = round;
 	if (t - ld.w_start < 10) return;
-	printf("mediacenter: diag ciclo %.0f s: %d giri, %d oltre %.1f ms (peggiore %.1f ms); disegnate %d, disegno medio %.1f ms "
-		"(attesa pagina libera %.1f ms, peggiore disegno %.1f ms, peggiore attesa %.1f ms); pronte in coda minimo %d, media %.1f, vuota %d volte\n",
+	printf("mediacenter: diag loop %.0f s: %d rounds, %d over %.1f ms (worst %.1f ms); drawn %d, average draw %.1f ms "
+		"(free page wait %.1f ms, worst draw %.1f ms, worst wait %.1f ms); ready in queue min %d, average %.1f, empty %d times\n",
 		mc.clock, ld.rounds, ld.slow, 1000 * dd.budget, 1000 * ld.round_max, ld.drawn,
 		ld.drawn ? 1000 * ld.draw_sum / ld.drawn : 0, ld.drawn ? 1000 * ld.wait_sum / ld.drawn : 0,
 		1000 * ld.draw_max, 1000 * ld.wait_max, ld.ready_min < 0 ? 0 : ld.ready_min,
@@ -1438,7 +1438,7 @@ static void bg_pause(int on)
 	{
 		for (int i = 0; i < bg_count; i++)
 			if (kill(bg_pids[i], SIGCONT) == 0)
-				printf("mediacenter: ripartito dopo il video: pid %d\n", (int)bg_pids[i]);
+				printf("mediacenter: resumed after the video: pid %d\n", (int)bg_pids[i]);
 		bg_count = 0;
 		return;
 	}
@@ -1463,7 +1463,7 @@ static void bg_pause(int on)
 			if (!strcmp(comm, bg_names[k]) && kill(pid, SIGSTOP) == 0)
 			{
 				bg_pids[bg_count++] = pid;
-				printf("mediacenter: in pausa durante il video: %s (pid %d)\n", comm, pid);
+				printf("mediacenter: paused during the video: %s (pid %d)\n", comm, pid);
 			}
 	}
 	closedir(d);
@@ -1581,7 +1581,7 @@ static void cpu_diag(double t, int reset)
 		{
 			long long other = (long long)(busy - cpu_busy_prev) - (long long)(own - cpu_own_prev);
 			if (other < 0) other = 0;
-			snprintf(tot, sizeof(tot), " (altri in tutto %.0f%%)", 100.0 * (double)other / (double)(all - cpu_all_prev));
+			snprintf(tot, sizeof(tot), " (others in all %.0f%%)", 100.0 * (double)other / (double)(all - cpu_all_prev));
 		}
 		if (early)
 		{
@@ -1600,11 +1600,11 @@ static void cpu_diag(double t, int reset)
 			}
 			if (nl) snprintf(names + nl, sizeof(names) - nl, ")");
 			spawn_n = 0;
-			printf("mediacenter: diag altri programmi %.0f s: %s%s, programmi partiti %llu%s\n", t - cpu_start,
-				len ? line : "nessuno", tot, cpu_forks_prev && forks >= cpu_forks_prev ? forks - cpu_forks_prev : 0ULL, names);
+			printf("mediacenter: diag other programs %.0f s: %s%s, programs started %llu%s\n", t - cpu_start,
+				len ? line : "none", tot, cpu_forks_prev && forks >= cpu_forks_prev ? forks - cpu_forks_prev : 0ULL, names);
 		}
 		else
-			printf("mediacenter: diag altri programmi %.0f s: %s%s\n", mc.clock, shown ? line : "nessuno sopra il 5%", tot);
+			printf("mediacenter: diag other programs %.0f s: %s%s\n", mc.clock, shown ? line : "none above 5%", tot);
 	}
 	cpu_all_prev = all;
 	cpu_busy_prev = busy;
@@ -1720,8 +1720,8 @@ static void prio_apply(int on)
 		close(fd);
 	}
 	if (on && n && !said++)
-		printf("mediacenter: precedenza al video sugli altri programmi (%d processi e thread, gruppo %s)\n", n,
-			ag < 0 ? "non usato" : ag ? "si" : "no");
+		printf("mediacenter: video given priority over other programs (%d processes and threads, group %s)\n", n,
+			ag < 0 ? "not used" : ag ? "yes" : "no");
 	if (!on) said = 0;
 }
 
@@ -2607,9 +2607,9 @@ static void acc_fallback(void)
 	int layout = acc_by_layout;
 	acc_by_layout = 0;
 	if (layout)
-		printf("mediacenter: diag acceleratore: spento a %.1f s (%s), decoder normale finche' il formato non torna disegnabile\n", mc.clock, acc.why);
+		printf("mediacenter: diag accelerator: off at %.1f s (%s), normal decoder until the format can be drawn again\n", mc.clock, acc.why);
 	else
-		printf("mediacenter: diag acceleratore: spento per questo video a %.1f s (%s), riprende il decoder normale\n", mc.clock, acc.why);
+		printf("mediacenter: diag accelerator: off for this video at %.1f s (%s), back to the normal decoder\n", mc.clock, acc.why);
 	double t = mc.clock;
 	int was_on = vt.on;
 	vt_end();
@@ -2633,7 +2633,7 @@ static void acc_resume(void)
 {
 	if (acc_file_off != 2 || !acc_layout_ok || now_seconds() - acc_layout_t < 1.0 || mc.vstream < 0 || !mc.vdec) return;
 	double t = mc.clock;
-	printf("mediacenter: diag acceleratore: il formato si puo' di nuovo disegnare dal core, riacceso a %.1f s\n", t);
+	printf("mediacenter: diag accelerator: the core can draw the format again, back on at %.1f s\n", t);
 	int was_on = vt.on;
 	vt_end();
 	vq_clear();
@@ -2965,7 +2965,7 @@ static int media_play(int in_playlist)
 				if (ready >= vq_depth() || full || t - preroll_t0 > MC_PREROLL || mc.eof || !vt.on)
 				{
 					preroll = 0;
-					if (dd.on) printf("mediacenter: diag partenza: %d immagini pronte dopo %.0f ms\n", ready, 1000 * (t - preroll_t0));
+					if (dd.on) printf("mediacenter: diag start: %d pictures ready after %.0f ms\n", ready, 1000 * (t - preroll_t0));
 				}
 			}
 			if (!preroll)
@@ -3141,16 +3141,16 @@ static int media_play(int in_playlist)
 		zcp_report();
 		acc_report();
 		if (dd.on && dd.n)
-			printf("mediacenter: diag decoder: %d immagini decodificate, media %.1f ms, peggiore %.1f ms, %d oltre %.1f ms (%.1f%%), %d saltate per recuperare\n",
+			printf("mediacenter: diag decoder: %d pictures decoded, average %.1f ms, worst %.1f ms, %d over %.1f ms (%.1f%%), %d skipped to catch up\n",
 				dd.n, 1000 * dd.sum / dd.n, 1000 * dd.max, dd.over, 1000 * dd.budget, 100.0 * dd.over / dd.n, dd.skipped);
 		if (dd.on && dd.n)
-			printf("mediacenter: diag picchi: %d immagini decodificate oltre %.1f ms, serie piu' lunga oltre %.1f ms %d\n",
+			printf("mediacenter: diag peaks: %d pictures decoded over %.1f ms, longest run over %.1f ms %d\n",
 				dd.peaks, 2000 * dd.budget, 1000 * dd.budget, dd.run_max);
 		if (dd.on && dd.pkts)
-			printf("mediacenter: diag bitrate video: medio %.2f Mbit/s, massimo in 10 s %.2f Mbit/s\n",
+			printf("mediacenter: diag video bitrate: average %.2f Mbit/s, highest in 10 s %.2f Mbit/s\n",
 				8 * dd.bytes / (dd.pkts * dd.budget) / 1e6, dd.rate_max / 1e6);
 		if (dd.on && ld.s_drawn)
-			printf("mediacenter: diag ciclo: %d giri oltre %.1f ms; disegno medio %.1f ms, di cui attesa pagina libera %.1f ms; coda vuota %d volte\n",
+			printf("mediacenter: diag loop: %d rounds over %.1f ms; average draw %.1f ms, of which free page wait %.1f ms; queue empty %d times\n",
 				ld.s_slow, 1000 * dd.budget, 1000 * ld.s_draw / ld.s_drawn, 1000 * ld.s_wait / ld.s_drawn, ld.s_empty);
 		av_report();
 	}
@@ -3275,7 +3275,7 @@ static void scan_sources(void)
 			if (dup)
 			{
 				static unsigned told; // said once in the log
-				if (!(told & 1u << i)) printf("mediacenter: %s e' lo stesso disco di una USB gia' in lista, non ripetuto\n", path);
+				if (!(told & 1u << i)) printf("mediacenter: %s is the same disc as a USB drive already listed, not repeated\n", path);
 				told |= 1u << i;
 				continue;
 			}
@@ -3638,14 +3638,14 @@ static int boot_wait(void)
 	if (up <= 0 || up > 180) return 0;
 	if (!boot_scripts_running())
 	{
-		printf("mediacenter: avvio della MiSTer gia' finito (accesa da %.0f s)\n", up);
+		printf("mediacenter: MiSTer start-up already over (on for %.0f s)\n", up);
 		return 0;
 	}
 	if (reopen_screen()) return 0;
-	printf("mediacenter: la MiSTer sta finendo l'avvio (accesa da %.0f s): il video aspetta\n", up);
+	printf("mediacenter: the MiSTer is finishing start-up (on for %.0f s): the video waits\n", up);
 	double t0 = now_seconds(), ended = 0, look = -1;
 	int shown = -1, back = 0;
-	const char *why = "massimo 60 s";
+	const char *why = "60 s at most";
 	while (!quit_requested)
 	{
 		double t = now_seconds();
@@ -3654,7 +3654,7 @@ static int boot_wait(void)
 			look = t;
 			if (!boot_scripts_running()) ended = t;
 		}
-		if (ended && t - ended >= 2) { why = "avvio finito"; break; }
+		if (ended && t - ended >= 2) { why = "start-up over"; break; }
 		if (t - t0 >= 60) break;
 		int s = (int)(t - t0);
 		if (s != shown)
@@ -3673,9 +3673,9 @@ static int boot_wait(void)
 			menu_end();
 		}
 		int code = wait_key_for(0.1);
-		if (code == KEY_ESC || code == KEY_BACKSPACE) { back = 1; why = "B premuto"; break; }
+		if (code == KEY_ESC || code == KEY_BACKSPACE) { back = 1; why = "B pressed"; break; }
 	}
-	printf("mediacenter: attesa fine avvio %.1f s (%s)\n", now_seconds() - t0, why);
+	printf("mediacenter: waited for start-up %.1f s (%s)\n", now_seconds() - t0, why);
 	return back;
 }
 
@@ -3705,7 +3705,7 @@ static int play_disc_in_drive(const char *device)
 	// audio CD (also a CD Extra: audio tracks, then data): the audio screen
 	if (!kind && toc_ok && !tracks[track_first].data)
 	{
-		printf("mediacenter: CD audio, %d traccia/e\n", track_last);
+		printf("mediacenter: audio CD, %d track(s)\n", track_last);
 		if (reopen_screen()) return -1;
 		if (!boot_wait()) cdda_play(NULL);
 		close(cd_fd);
@@ -4447,11 +4447,11 @@ static const char *crt_expected(char *buf, size_t len)
 		int pal = h == 576 || h == 288 ? 1 : h == 480 || h == 240 ? 0 : -1;
 		int lines = pal == 1 ? 288 : 240;
 		int scaled = fb_w > 720 || h > lines;
-		if (!scaled) mode = pal == 1 ? "288p PAL (1:1)" : pal == 0 ? "240p NTSC (1:1)" : "240p/288p secondo menu_pal (1:1)";
-		else if (h >= 400) mode = pal == 1 ? "576i PAL" : pal == 0 ? "480i NTSC" : "480i/576i secondo menu_pal";
-		else mode = pal == 1 ? "288p PAL" : pal == 0 ? "240p NTSC" : "240p/288p secondo menu_pal";
+		if (!scaled) mode = pal == 1 ? "288p PAL (1:1)" : pal == 0 ? "240p NTSC (1:1)" : "240p/288p per menu_pal (1:1)";
+		else if (h >= 400) mode = pal == 1 ? "576i PAL" : pal == 0 ? "480i NTSC" : "480i/576i per menu_pal";
+		else mode = pal == 1 ? "288p PAL" : pal == 0 ? "240p NTSC" : "240p/288p per menu_pal";
 	}
-	snprintf(buf, len, "%s, filtro %s", mode, crt_filter_on() ? "acceso" : "spento");
+	snprintf(buf, len, "%s, filter %s", mode, crt_filter_on() ? "on" : "off");
 	return buf;
 }
 
@@ -4488,7 +4488,7 @@ static const char *crt_measured(char *buf, size_t len)
 	double hz = 0, vz = 0;
 	if (fscanf(f, "%u %u %d %lf %lf", &w, &h, &il, &hz, &vz) == 5 && h)
 		snprintf(buf, len, "%ux%u%s %s, %.2f kHz, %.2f Hz", w, h, il ? "i" : "p",
-			il ? "interlacciato" : "progressivo", hz, vz);
+			il ? "interlaced" : "progressive", hz, vz);
 	fclose(f);
 	return buf;
 }
@@ -4498,8 +4498,8 @@ static void crt_fb_changed(void)
 {
 	char e[96], m[96];
 	crt_send();
-	fprintf(stderr, "mediacenter: CRT 15 kHz atteso: %dx%d -> %s\n", fb_w, fb_h, crt_expected(e, sizeof(e)));
-	if (crt_measured(m, sizeof(m))[0]) fprintf(stderr, "mediacenter: CRT 15 kHz misurato dal Main (ultimo): %s\n", m);
+	fprintf(stderr, "mediacenter: CRT 15 kHz expected: %dx%d -> %s\n", fb_w, fb_h, crt_expected(e, sizeof(e)));
+	if (crt_measured(m, sizeof(m))[0]) fprintf(stderr, "mediacenter: CRT 15 kHz measured by the Main (last): %s\n", m);
 }
 
 // The standard of the video being drawn, from its frame rate: 25 or 50 fps
@@ -4525,8 +4525,8 @@ static void crt_video_std(const AVFrame *f)
 	}
 	if (std != crt_std)
 	{
-		fprintf(stderr, "mediacenter: CRT standard dal video: %.3f fps, %d righe -> %s\n", fps, f->height,
-			std == 1 ? "PAL 50 Hz" : std == 0 ? "NTSC 60 Hz" : "come Auto");
+		fprintf(stderr, "mediacenter: CRT standard from the video: %.3f fps, %d lines -> %s\n", fps, f->height,
+			std == 1 ? "PAL 50 Hz" : std == 0 ? "NTSC 60 Hz" : "as Auto");
 		crt_std = std;
 		if (native_w && !fb_menu) crt_send();
 	}
@@ -4652,14 +4652,14 @@ static void fmt_close(void)
 	{
 		fmt_changed = 0;
 		int err = crt_save();
-		fprintf(stderr, "mediacenter: formato scelto durante il film: %s%s\n", fmt_list[fmt_index()].name,
-			err ? " (non salvato nel file ini)" : "");
+		fprintf(stderr, "mediacenter: format chosen during the film: %s%s\n", fmt_list[fmt_index()].name,
+			err ? " (not saved in the ini file)" : "");
 	}
 	if (fmt_fields_changed)
 	{
 		fmt_fields_changed = 0;
 		fmt_save_settings(-1000, fmt_fields());
-		fprintf(stderr, "mediacenter: interlacciato scelto durante il film: %s\n", fmt_fields() ? "si" : "no");
+		fprintf(stderr, "mediacenter: interlaced chosen during the film: %s\n", fmt_fields() ? "yes" : "no");
 	}
 }
 
@@ -4700,7 +4700,7 @@ static int format_key(int code, double t, int state, int menu)
 			setenv("MC_AV_OFFSET", v, 1);
 			av_offset = NAN;
 			fmt_save_settings(fmt_delay, -1);
-			fprintf(stderr, "mediacenter: ritardo audio scelto durante il film: %+d ms\n", fmt_delay * 10);
+			fprintf(stderr, "mediacenter: audio delay chosen during the film: %+d ms\n", fmt_delay * 10);
 			fmt_delay_was = fmt_delay;
 			fmt_close();
 			return FMT_RESYNC;
@@ -4940,9 +4940,9 @@ static void crt_adjust_screen(void)
 				crt_draw(sel, message);
 				continue;
 			}
-			fprintf(stderr, "mediacenter: CRT salvato: %d %d %d %d, modo %s, filtro %s, formato %s, pan & scan %s\n", crt_val[0],
+			fprintf(stderr, "mediacenter: CRT saved: %d %d %d %d, mode %s, filter %s, format %s, pan & scan %s\n", crt_val[0],
 				crt_val[1], crt_val[2], crt_val[3], crt_mode_names[crt_val[CRT_MODE]], crt_filter_names[crt_val[CRT_FILTER]],
-				crt_aspect_names[crt_val[CRT_ASPECT]], crt_val[CRT_PANSCAN] ? "acceso" : "spento");
+				crt_aspect_names[crt_val[CRT_ASPECT]], crt_val[CRT_PANSCAN] ? "on" : "off");
 			return;
 		case KEY_ESC: case KEY_TAB: case KEY_STOP: case KEY_STOPCD:
 			memcpy(crt_val, saved, sizeof(saved));
@@ -5115,7 +5115,7 @@ static void fmt_save_settings(int delay, int fields)
 	memcpy(before, set_val, sizeof(before));
 	if (delay != -1000) { before[SET_AVOFF] = 1000; set_val[SET_AVOFF] = delay; }
 	if (fields >= 0) { before[SET_FIELDS] = -1; set_val[SET_FIELDS] = fields; }
-	if (set_save(before)) fprintf(stderr, "mediacenter: impostazione non salvata nel file ini\n");
+	if (set_save(before)) fprintf(stderr, "mediacenter: setting not saved in the ini file\n");
 }
 
 static void set_draw(int sel, const char *message)
@@ -5198,7 +5198,7 @@ static void settings_screen(void)
 			{
 				char v[16];
 				set_text(i, v, sizeof(v));
-				if (set_val[i] != before[i]) fprintf(stderr, "mediacenter: impostazioni: %s=%s%s\n", set_keys[i], v, v[0] ? "" : " (tolto)");
+				if (set_val[i] != before[i]) fprintf(stderr, "mediacenter: settings: %s=%s%s\n", set_keys[i], v, v[0] ? "" : " (removed)");
 			}
 			return;
 		case KEY_ESC: case KEY_TAB: case KEY_STOP: case KEY_STOPCD:
@@ -5405,9 +5405,9 @@ static int bench_windows(const char *path, double secs, int parse)
 	if (mc.vstream < 0 || !mc.vdec) { fprintf(stderr, "mediacenter: no video\n"); media_close(); return 1; }
 	double fps = av_q2d(mc.fmt->streams[mc.vstream]->avg_frame_rate);
 	double budget = fps > 0 ? 1000 / fps : 0;
-	printf("mediacenter: bench %s, %s, %s\n", parse ? "SOLO LETTURA DEL FLUSSO (MC_PARSEONLY)" : "decodifica normale",
+	printf("mediacenter: bench %s, %s, %s\n", parse ? "STREAM PARSING ONLY (MC_PARSEONLY)" : "normal decoding",
 		avcodec_get_name(mc.vdec->codec_id), path);
-	if (budget > 0) printf("mediacenter: tempo disponibile per immagine %.1f ms\n", budget);
+	if (budget > 0) printf("mediacenter: time available per picture %.1f ms\n", budget);
 	int frames = 0, win_frames = 0, win = 0, over = 0, wins = 0;
 	double t0 = now_seconds(), win_t = t0, worst = 0;
 	int worst_win = 0;
@@ -5425,8 +5425,8 @@ static int bench_windows(const char *path, double secs, int parse)
 			double t = now_seconds(), ms = 1000 * (t - win_t) / win_frames;
 			int a = win * 10, b = (int)media;
 			if (b < a) b = a;
-			printf("mediacenter: %d:%02d-%d:%02d  %4d immagini  %5.1f ms per immagine%s\n",
-				a / 60, a % 60, b / 60, b % 60, win_frames, ms, budget > 0 && ms > budget ? "  oltre" : "");
+			printf("mediacenter: %d:%02d-%d:%02d  %4d pictures  %5.1f ms per picture%s\n",
+				a / 60, a % 60, b / 60, b % 60, win_frames, ms, budget > 0 && ms > budget ? "  over" : "");
 			if (ms > worst) { worst = ms; worst_win = a; }
 			if (budget > 0 && ms > budget) over++;
 			wins++;
@@ -5440,9 +5440,9 @@ static int bench_windows(const char *path, double secs, int parse)
 	double media = !isnan(mc.last_vpts) ? mc.last_vpts : 0;
 	if (frames)
 	{
-		printf("mediacenter: RISULTATO %s: %d immagini, %.0f s di video in %.0f s, media %.1f ms per immagine (%.0f%% del tempo reale)\n",
-			parse ? "solo lettura" : "normale", frames, media, total, 1000 * total / frames, total > 0 ? 100 * media / total : 0);
-		printf("mediacenter: finestra peggiore %d:%02d con %.1f ms per immagine; finestre oltre il tempo disponibile: %d su %d\n",
+		printf("mediacenter: RESULT %s: %d pictures, %.0f s of video in %.0f s, average %.1f ms per picture (%.0f%% of real time)\n",
+			parse ? "parsing only" : "normal", frames, media, total, 1000 * total / frames, total > 0 ? 100 * media / total : 0);
+		printf("mediacenter: worst window %d:%02d with %.1f ms per picture; windows over the time available: %d of %d\n",
 			worst_win / 60, worst_win % 60, worst, over, wins);
 	}
 	media_close();
@@ -5605,7 +5605,7 @@ static void log_main_info(void)
 			ssize_t n = readlink(link, exe, sizeof(exe) - 1);
 			if (n <= 0) continue;
 			exe[n] = 0;
-			if (!strncmp(exe, "/media/fat/MiSTer", 17)) fprintf(stderr, "mediacenter: Main in uso: %s\n", exe);
+			if (!strncmp(exe, "/media/fat/MiSTer", 17)) fprintf(stderr, "mediacenter: Main in use: %s\n", exe);
 		}
 		closedir(d);
 	}
@@ -5618,11 +5618,140 @@ static void log_main_info(void)
 		fclose(f);
 		for (int i = n > 4 ? n - 4 : 0; i < n; i++) fprintf(stderr, "mediacenter: Main: %s", last[i % 4]);
 	}
-	else fprintf(stderr, "mediacenter: Main: nessun registro del menu (Main non di MiSTer MediaCenter?)\n");
+	else fprintf(stderr, "mediacenter: Main: no menu log (not the MiSTer MediaCenter Main?)\n");
+}
+
+// ---------------------------------------------------------------------------
+// Timestamped log. stdout (line-buffered) and stderr (unbuffered) went to the
+// same file through two buffers, so their lines came out of order. Both now
+// go into one pipe; this thread writes each line into the log with the time
+// since the player started: "[  12.345] mediacenter: ...". MC_LOG_PLAIN=1
+// keeps the old plain output. log_out and log_in are in vcd_player.c (the
+// crash handler uses them).
+// ---------------------------------------------------------------------------
+
+#include <poll.h>
+
+static double log_t0;
+
+static void log_write_all(const char *b, size_t n)
+{
+	while (n > 0)
+	{
+		ssize_t w = write(log_out, b, n);
+		if (w < 0 && errno == EINTR) continue;
+		if (w <= 0) return;
+		b += w;
+		n -= (size_t)w;
+	}
+}
+
+static void *log_thread(void *arg)
+{
+	(void)arg;
+	static char in[4096], out[8192];
+	int bol = 1; // at the start of a line
+	for (;;)
+	{
+		struct pollfd p = { log_in, POLLIN, 0 };
+		if (poll(&p, 1, -1) < 0)
+		{
+			if (errno == EINTR) continue;
+			break;
+		}
+		ssize_t n = read(log_in, in, sizeof(in));
+		if (n == 0) break;
+		if (n < 0)
+		{
+			if (errno == EAGAIN || errno == EINTR) continue;
+			break;
+		}
+		size_t o = 0;
+		for (ssize_t i = 0; i < n; i++)
+		{
+			if (bol)
+			{
+				struct timespec ts;
+				clock_gettime(CLOCK_MONOTONIC, &ts);
+				o += (size_t)snprintf(out + o, sizeof(out) - o, "[%8.3f] ", (double)ts.tv_sec + ts.tv_nsec / 1e9 - log_t0);
+				bol = 0;
+			}
+			out[o++] = in[i];
+			if (in[i] == '\n') bol = 1;
+			if (o > sizeof(out) - 32)
+			{
+				log_write_all(out, o);
+				o = 0;
+			}
+		}
+		log_write_all(out, o);
+	}
+	return NULL;
+}
+
+// At exit (the last atexit handler): the lines still in the pipe are written
+// before the player ends. The thread is not joined: a child (aplay) may
+// still hold the pipe open.
+static void log_stop(void)
+{
+	if (log_out < 0) return;
+	fflush(stdout);
+	fflush(stderr);
+	for (int i = 0; i < 50; i++)
+	{
+		int left = 0;
+		if (ioctl(log_in, FIONREAD, &left) || left <= 0) break;
+		usleep(10000);
+	}
+	usleep(20000); // the thread writes what it has just read
+	dup2(log_out, 1);
+	dup2(log_out, 2);
+}
+
+static void log_start(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	log_t0 = (double)ts.tv_sec + ts.tv_nsec / 1e9;
+	const char *e = getenv("MC_LOG_PLAIN");
+	if (e && atoi(e)) return;
+	int p[2];
+	if (pipe(p)) return;
+	int out = dup(1);
+	if (out < 0)
+	{
+		close(p[0]);
+		close(p[1]);
+		return;
+	}
+	fcntl(out, F_SETFD, FD_CLOEXEC);
+	fcntl(p[0], F_SETFD, FD_CLOEXEC);
+	fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_NONBLOCK);
+	log_out = out;
+	log_in = p[0];
+	pthread_t t;
+	if (pthread_create(&t, NULL, log_thread, NULL))
+	{
+		close(p[0]);
+		close(p[1]);
+		close(out);
+		log_out = log_in = -1;
+		return;
+	}
+	pthread_detach(t);
+	fflush(stdout);
+	fflush(stderr);
+	dup2(p[1], 1);
+	dup2(p[1], 2);
+	close(p[1]);
+	atexit(log_stop);
 }
 
 int main(int argc, char *argv[])
 {
+	// one line at a time, before anything is printed (the log is a pipe or a file)
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	log_start();
 	// Both ARM cores. Started from the Scripts menu the player inherited the
 	// Main's own setting, the second core only, which the Main itself keeps
 	// busy: a DVD then dropped about one picture in five. Started for a disc
@@ -5643,7 +5772,6 @@ int main(int argc, char *argv[])
 	signal(SIGTERM, on_signal);
 	signal(SIGHUP, on_signal);
 	signal(SIGPIPE, SIG_IGN);
-	setvbuf(stdout, NULL, _IOLBF, 0);
 	av_log_set_level(AV_LOG_ERROR);
 	mc.vstream = mc.astream = -1;
 

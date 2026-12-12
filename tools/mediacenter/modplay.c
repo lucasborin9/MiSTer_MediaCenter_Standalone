@@ -92,7 +92,7 @@ static int mod_play(const char *path, int in_playlist)
 	if (!mp.ctx) return END_DONE;
 	if (xmp_load_module(mp.ctx, path) < 0)
 	{
-		fprintf(stderr, "mediacenter: modulo non leggibile: %s\n", path);
+		fprintf(stderr, "mediacenter: module not readable: %s\n", path);
 		xmp_free_context(mp.ctx);
 		mp.ctx = NULL;
 		return END_DONE;
@@ -143,7 +143,7 @@ static int mod_play(const char *path, int in_playlist)
 	char *paren = strstr(tracker, " (");
 	if (paren) *paren = 0;
 	snprintf(mp.type, sizeof(mp.type), TRA("%s  %s  %d canali"), kind, tracker, mi.mod->chn);
-	printf("mediacenter: modulo %s: \"%s\", %s, %d canali, %d:%02d\n", path, mi.mod->name, mi.mod->type, mi.mod->chn,
+	printf("mediacenter: module %s: \"%s\", %s, %d channels, %d:%02d\n", path, mi.mod->name, mi.mod->type, mi.mod->chn,
 		ms / 60000, ms / 1000 % 60);
 
 	const int io_size = 16384;

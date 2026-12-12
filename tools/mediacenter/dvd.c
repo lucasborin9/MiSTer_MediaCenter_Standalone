@@ -203,7 +203,7 @@ static void dvd_open_spu_decoder(void)
 static void dvd_clear_subs(const char *why)
 {
 	if (dvd.num_subs && diag_menu())
-		printf("mediacenter: diag menu %.2f s: %d sottoimmagini cancellate (%s)\n", mc.clock, dvd.num_subs, why);
+		printf("mediacenter: diag menu %.2f s: %d subpictures cleared (%s)\n", mc.clock, dvd.num_subs, why);
 	for (int i = 0; i < dvd.num_subs; i++) avsubtitle_free(&dvd.subs[i].sub);
 	dvd.num_subs = 0;
 	{ dvd.overlay_dirty = 1; dvd.ovl_gen++; }
@@ -357,7 +357,7 @@ static void dvd_spu_packet(const uint8_t *data, int size, int64_t pts)
 	s->end = (sub.end_display_time > sub.start_display_time && sub.end_display_time < 0x7fffffff)
 		? base + sub.end_display_time / 1000.0 : INFINITY;
 	if (diag_menu())
-		printf("mediacenter: diag menu %.2f s: sottoimmagine arrivata (flusso %d), appare a %.2f, sparisce a %.2f, %u rettangoli, ultima immagine letta %.2f\n",
+		printf("mediacenter: diag menu %.2f s: subpicture arrived (stream %d), appears at %.2f, goes at %.2f, %u rectangles, last picture read %.2f\n",
 			mc.clock, dvd.spu_phys, s->start, s->end, s->sub.num_rects, mc.last_vpts);
 	DVD_UNLOCK();
 }
@@ -527,7 +527,7 @@ static void dvd_menu_video_out(const char *why)
 {
 	dvd_drain_video();
 	dvd.vfed = 0;
-	if (diag()) printf("mediacenter: diag menu %.2f s: ultimo fotogramma fatto uscire (%s), ultima immagine %.2f\n", mc.clock, why, mc.last_vpts);
+	if (diag()) printf("mediacenter: diag menu %.2f s: last frame flushed (%s), last picture %.2f\n", mc.clock, why, mc.last_vpts);
 }
 
 static void dvd_menu_video_stuck(void)
@@ -718,9 +718,9 @@ static int dvd_step(void)
 		int64_t now = (int64_t)(mc.clock * 90000);
 		DVD_UNLOCK();
 		if (diag_menu() && (!dvd.timeline_set || dvd.hop))
-			printf("mediacenter: diag menu %.2f s: salto, il video riparte da %.2f\n", now / 90000.0, (now + 9000) / 90000.0);
+			printf("mediacenter: diag menu %.2f s: jump, the video starts again from %.2f\n", now / 90000.0, (now + 9000) / 90000.0);
 		else if (diag_menu() && llabs(s + dvd.offset - dvd.vobu_end) > 3000)
-			printf("mediacenter: diag menu %.2f s: cella con tempi propri, scarto %.2f s\n", now / 90000.0, (s + dvd.offset - dvd.vobu_end) / 90000.0);
+			printf("mediacenter: diag menu %.2f s: cell with its own times, offset %.2f s\n", now / 90000.0, (s + dvd.offset - dvd.vobu_end) / 90000.0);
 		if (!dvd.timeline_set || dvd.hop)
 		{
 			// a jump: what follows plays from now
@@ -745,7 +745,7 @@ static int dvd_step(void)
 		dvdnav_still_event_t *ev = (dvdnav_still_event_t *)buf;
 		if (!dvd.still)
 		{
-			if (diag_menu()) printf("mediacenter: diag menu %.2f s: immagine ferma %d s\n", mc.clock, ev->length);
+			if (diag_menu()) printf("mediacenter: diag menu %.2f s: still picture %d s\n", mc.clock, ev->length);
 			dvd_drain_video();
 			DVD_LOCK();
 			dvd.still = ev->length ? ev->length : 1;
@@ -756,7 +756,7 @@ static int dvd_step(void)
 	}
 
 	case DVDNAV_WAIT:
-		if (diag_menu() && !dvd.wait) printf("mediacenter: diag menu %.2f s: attesa fine cella\n", mc.clock);
+		if (diag_menu() && !dvd.wait) printf("mediacenter: diag menu %.2f s: waiting for the end of the cell\n", mc.clock);
 		DVD_LOCK();
 		dvd.wait = 1;
 		DVD_UNLOCK();
@@ -807,8 +807,8 @@ static int dvd_step(void)
 		{
 			dvdnav_vts_change_event_t *ev = (dvdnav_vts_change_event_t *)buf;
 			int d = ev->new_domain;
-			printf("mediacenter: diag %.2f s: cambio parte del disco: %s, VTS %d (prima VTS %d), video %s\n", mc.clock,
-				d == 1 ? "primo avvio" : d == 2 ? "titolo (film)" : d == 4 ? "menu principale" : d == 8 ? "menu del titolo" : "?",
+			printf("mediacenter: diag %.2f s: disc part change: %s, VTS %d (before VTS %d), video %s\n", mc.clock,
+				d == 1 ? "first play" : d == 2 ? "title (film)" : d == 4 ? "root menu" : d == 8 ? "title menu" : "?",
 				ev->new_vtsN, ev->old_vtsN, aspect == 3 ? "16:9" : "4:3");
 			dgv_watch = 1;
 		}
@@ -822,7 +822,7 @@ static int dvd_step(void)
 		{
 			int32_t tt = 0, pg = 0;
 			dvdnav_current_title_info(dvd.nav, &tt, &pg);
-			printf("mediacenter: diag %s%.2f s: nuova cella (titolo %d, parte %d)\n", diag_menu() ? "menu " : "", mc.clock, tt, pg);
+			printf("mediacenter: diag %s%.2f s: new cell (title %d, part %d)\n", diag_menu() ? "menu " : "", mc.clock, tt, pg);
 		}
 		dvd_title_info();
 		DVD_LOCK();
@@ -882,7 +882,7 @@ static void dvd_expire_subs(void)
 	if (!dvd.still && keep)
 	{
 		if (diag_menu())
-			printf("mediacenter: diag menu %.2f s: %d sottoimmagini sostituite da una nuova\n", mc.clock, keep);
+			printf("mediacenter: diag menu %.2f s: %d subpictures replaced by a new one\n", mc.clock, keep);
 		for (int i = 0; i < keep; i++) avsubtitle_free(&dvd.subs[i].sub);
 		memmove(dvd.subs, dvd.subs + keep, sizeof(dvd.subs[0]) * (dvd.num_subs - keep));
 		dvd.num_subs -= keep;
@@ -1251,7 +1251,7 @@ static int dvd_open(const char *device)
 	dvdnav_audio_language_select(dvd.nav, (char *)alang);
 	dvdnav_spu_language_select(dvd.nav, (char *)slang);
 	if (strcmp(alang, DVD_LANG) || strcmp(slang, DVD_LANG) || subs_off)
-		printf("mediacenter: DVD lingua audio %s, sottotitoli %s\n", alang, subs_off ? "spenti" : slang);
+		printf("mediacenter: DVD audio language %s, subtitles %s\n", alang, subs_off ? "off" : slang);
 	dvdnav_set_PGC_positioning_flag(dvd.nav, 1);
 
 	mc.vdec = dvd_open_codec(AV_CODEC_ID_MPEG2VIDEO, NULL);
@@ -1447,7 +1447,7 @@ static int dvd_play(const char *device)
 	int dg_drop0 = frames_dropped, dg_empty = 0, dg_menu = 0;
 	double dgv_until = 0, dgv_next = 0;
 	int dgv_shown0 = 0, dgv_drop0 = 0;
-	if (diag()) printf("mediacenter: diag attiva (MC_DIAG=0 la spegne)\n");
+	if (diag()) printf("mediacenter: diag on (MC_DIAG=0 turns it off)\n");
 	while (!quit_requested)
 	{
 		double t = now_seconds();
@@ -1500,7 +1500,7 @@ static int dvd_play(const char *device)
 				case KEY_PLAY:
 				case KEY_PLAYCD:
 					if (dvdnav_button_activate(dvd.nav, pci) == DVDNAV_STATUS_OK) dvd_jumped();
-					else fprintf(stderr, "mediacenter: DVD menu, pulsante non attivato: %s\n", dvdnav_err_to_string(dvd.nav));
+					else fprintf(stderr, "mediacenter: DVD menu, button not activated: %s\n", dvdnav_err_to_string(dvd.nav));
 					break;
 				case KEY_SPACE:
 					if (dvdnav_menu_call(dvd.nav, DVD_MENU_Escape) == DVDNAV_STATUS_OK) dvd_jumped();
@@ -1519,8 +1519,8 @@ static int dvd_play(const char *device)
 				{
 					int32_t button = 0;
 					dvdnav_get_current_highlight(dvd.nav, &button);
-					fprintf(stderr, "mediacenter: DVD menu, tasto %d: pulsante %d di %d%s\n", code, (int)button,
-						pci ? (int)pci->hli.hl_gi.btn_ns : -1, pci && pci->hli.hl_gi.hli_ss ? "" : " (pulsanti non attivi)");
+					fprintf(stderr, "mediacenter: DVD menu, key %d: button %d of %d%s\n", code, (int)button,
+						pci ? (int)pci->hli.hl_gi.btn_ns : -1, pci && pci->hli.hl_gi.hli_ss ? "" : " (buttons not active)");
 					dvd_update_highlight();
 					continue;
 				}
@@ -1687,8 +1687,8 @@ static int dvd_play(const char *device)
 				double st = cs ? cs->start : NAN;
 				if (!(st == dg_sub || (isnan(st) && isnan(dg_sub))))
 				{
-					if (cs) printf("mediacenter: diag menu %.2f s: sottoimmagine sullo schermo (doveva apparire a %.2f)\n", mc.clock, st);
-					else printf("mediacenter: diag menu %.2f s: nessuna sottoimmagine sullo schermo (%d in attesa)\n", mc.clock, dvd.num_subs);
+					if (cs) printf("mediacenter: diag menu %.2f s: subpicture on screen (due at %.2f)\n", mc.clock, st);
+					else printf("mediacenter: diag menu %.2f s: no subpicture on screen (%d waiting)\n", mc.clock, dvd.num_subs);
 					dg_sub = st;
 				}
 			}
@@ -1842,10 +1842,10 @@ static int dvd_play(const char *device)
 			int inq = mc.vq_count;
 			double aend = mc.audio_end, clk = mc.clock;
 			DVD_UNLOCK();
-			printf("mediacenter: diag %.1f s controllo immagini (%s, titolo %d): pacchetti video %d, uscite dal decodificatore %d, mostrate %d, "
-				"scartate in ritardo %d, scartate troppo avanti %d, coda piena %d, errori %d, in coda %d (prima a %.2f), ultima decodificata %.2f, "
-				"orologio %.2f, audio fino a %.2f, fermo %d, attesa %d\n",
-				t - dg_t0, dvd.nav_vts ? "film" : dvd.nav_fp ? "primo avvio" : "menu", dvd.nav_title, dgv_pkt, dgv_out,
+			printf("mediacenter: diag %.1f s picture check (%s, title %d): video packets %d, out of the decoder %d, shown %d, "
+				"dropped late %d, dropped too early %d, queue full %d, errors %d, queued %d (first at %.2f), last decoded %.2f, "
+				"clock %.2f, audio up to %.2f, still %d, waiting %d\n",
+				t - dg_t0, dvd.nav_vts ? "film" : dvd.nav_fp ? "first play" : "menu", dvd.nav_title, dgv_pkt, dgv_out,
 				frames_shown - dgv_shown0, frames_dropped - dgv_drop0, dgv_far, dgv_full, dgv_err, inq, first, dgv_last,
 				clk, aend, dvd.still, dvd.wait);
 			dgv_shown0 = frames_shown;
@@ -1861,8 +1861,8 @@ static int dvd_play(const char *device)
 			char pos[16];
 			format_time(title_time, pos, sizeof(pos));
 			if (drops || dg_gap > 0.1 || waited > 0.05 || late > 0.05)
-				printf("mediacenter: diag %.1f s (%s %s): scartate %d, pausa max %.0f ms, immagini attese per l'audio %.2f s, audio buttato %.2f s, "
-					"lettura disco max %.0f ms, decodifica max %.0f ms, disegno max %.0f ms, coda vuota %d cicli, in coda %d\n",
+				printf("mediacenter: diag %.1f s (%s %s): dropped %d, longest pause %.0f ms, pictures waited for the sound %.2f s, sound thrown away %.2f s, "
+					"longest disc read %.0f ms, longest decode %.0f ms, longest draw %.0f ms, queue empty %d loops, queued %d\n",
 					t - dg_t0, dg_menu ? "menu" : "film", pos, drops, dg_gap * 1000, waited, late,
 					diag_read_max * 1000, diag_dec_max * 1000, dg_draw * 1000, dg_empty, mc.vq_count);
 			dg_start = t;

@@ -529,7 +529,7 @@ static int jf_take_auth(jv *v)
 	if (!tok[0] || !uid[0]) return -1;
 	snprintf(jf_token, sizeof(jf_token), "%s", tok);
 	snprintf(jf_uid, sizeof(jf_uid), "%s", uid);
-	printf("mediacenter: Jellyfin: entrato come %s\n", jv_str(user, "Name"));
+	printf("mediacenter: Jellyfin: signed in as %s\n", jv_str(user, "Name"));
 	jf_save_cfg();
 	return 0;
 }
@@ -598,7 +598,7 @@ static int jf_login_quick_connect(void)
 		PADK(TR("In attesa... (B per annullare)")),
 	};
 	jf_screen(TR("Jellyfin: accesso"), lines, 6);
-	printf("mediacenter: Jellyfin: Quick Connect, codice %s\n", code);
+	printf("mediacenter: Jellyfin: Quick Connect, code %s\n", code);
 	char path[256], enc[160];
 	jf_urlenc(enc, sizeof(enc), secret);
 	double next = now_seconds() + 2.0, until = now_seconds() + 600.0;
@@ -671,7 +671,7 @@ static int jf_connect(void)
 				jf_message("Jellyfin", jf_err_text(err));
 				return -1;
 			}
-			printf("mediacenter: Jellyfin: il server ora e' %s (%s)\n", addr, name);
+			printf("mediacenter: Jellyfin: the server is now %s (%s)\n", addr, name);
 			snprintf(jf_server, sizeof(jf_server), "%s", addr);
 		}
 		jf_token[0] = jf_uid[0] = 0;
@@ -693,7 +693,7 @@ static int jf_connect(void)
 			wait_key();
 			return -1;
 		}
-		printf("mediacenter: Jellyfin: trovato %s (%s)\n", jf_server, name);
+		printf("mediacenter: Jellyfin: found %s (%s)\n", jf_server, name);
 	}
 	jv *info = jf_get_json("/System/Info/Public", &err);
 	if (!info)
@@ -701,7 +701,7 @@ static int jf_connect(void)
 		jf_message("Jellyfin", jf_err_text(err));
 		return -1;
 	}
-	printf("mediacenter: Jellyfin: server %s, versione %s\n", jv_str(info, "ServerName"), jv_str(info, "Version"));
+	printf("mediacenter: Jellyfin: server %s, version %s\n", jv_str(info, "ServerName"), jv_str(info, "Version"));
 	jf_free(info);
 	const char *user = getenv("MC_JELLYFIN_USER");
 	if (user && *user) return jf_login_password(user);
@@ -891,7 +891,7 @@ static int jf_direct_ok(jv *src, int audio_item, char *why, size_t wlen)
 {
 	why[0] = 0;
 	const char *cont = jv_str(src, "Container");
-	if (cont[0] && !jf_container_ok(cont)) { snprintf(why, wlen, "contenitore %s", cont); return 0; }
+	if (cont[0] && !jf_container_ok(cont)) { snprintf(why, wlen, "container %s", cont); return 0; }
 	const char *vt = jv_str(src, "VideoType");
 	if (vt[0] && strcmp(vt, "VideoFile")) { snprintf(why, wlen, "%s", vt); return 0; }
 	jv *streams = jv_get(src, "MediaStreams");
@@ -943,7 +943,7 @@ static void jf_report(const char *what, const char *id, const char *src_id, cons
 	snprintf(path, sizeof(path), "/Sessions/Playing%s", what);
 	int e = 0;
 	free(jf_http("POST", path, body, &e));
-	if (e) printf("mediacenter: Jellyfin: resoconto %s non accettato (%d)\n", what[0] ? what : "/Start", e);
+	if (e) printf("mediacenter: Jellyfin: report %s not accepted (%d)\n", what[0] ? what : "/Start", e);
 }
 
 // Asks whether to start where it was left. -1 back, 0 from the start, 1 resume.
@@ -1020,9 +1020,9 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 			"&AudioBitrate=448000&MaxAudioChannels=6&TranscodingMaxAudioChannels=6&SegmentContainer=ts&BreakOnNonKeyFrames=false",
 			jf_server, it->id, src_id, jf_devid, session, hd ? 1920 : 1280, hd ? 1080 : 720, hd ? 8000000 : 6000000, fr);
 	}
-	if (direct) printf("mediacenter: Jellyfin: %s, file originale\n", name);
-	else if (audio) printf("mediacenter: Jellyfin: %s, convertito dal server (%s)\n", name, why);
-	else printf("mediacenter: Jellyfin: %s, convertito dal server (%s, %.3f fps -> %s)\n", name, why, fps,
+	if (direct) printf("mediacenter: Jellyfin: %s, original file\n", name);
+	else if (audio) printf("mediacenter: Jellyfin: %s, converted by the server (%s)\n", name, why);
+	else printf("mediacenter: Jellyfin: %s, converted by the server (%s, %.3f fps -> %s)\n", name, why, fps,
 		fps > 0 && fps <= 25.5 ? "1080p 8 Mbit/s" : fps > 30.5 ? "720p 30 fps 6 Mbit/s" : "720p 6 Mbit/s");
 
 	double start = 0;

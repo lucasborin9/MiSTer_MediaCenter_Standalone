@@ -271,7 +271,7 @@ static void cd_read_text(void)
 	io.timeout = 5000;
 	if (ioctl(cd_fd, SG_IO, &io) < 0 || (io.info & SG_INFO_OK_MASK) != SG_INFO_OK)
 	{
-		printf("mediacenter: CD-Text non presente\n");
+		printf("mediacenter: CD-Text not present\n");
 		return;
 	}
 	int len = ((resp[0] << 8) | resp[1]) - 2;
@@ -309,7 +309,7 @@ static void cd_read_text(void)
 			}
 		}
 	}
-	printf("mediacenter: CD-Text %s%s%s\n", found ? "presente" : "vuoto", cd.album[0] ? ": " : "", cd.album);
+	printf("mediacenter: CD-Text %s%s%s\n", found ? "present" : "empty", cd.album[0] ? ": " : "", cd.album);
 }
 
 // TITLE and PERFORMER lines of a .cue: before the first TRACK they are the
@@ -368,7 +368,7 @@ static void cd_screen(double *time, double *dur)
 		aui_latin1(aui.folder, sizeof(aui.folder), line);
 		snprintf(aui.fmt, sizeof(aui.fmt), "%s", TRA("CD  44,1 kHz  16 bit  Stereo"));
 		aui.bg_state = -1; // the still part is drawn again
-		printf("mediacenter: CD traccia %d di %d%s%s\n", aui_track, aui_tracks, cd.title[t][0] ? ": " : "", cd.title[t]);
+		printf("mediacenter: CD track %d of %d%s%s\n", aui_track, aui_tracks, cd.title[t][0] ? ": " : "", cd.title[t]);
 	}
 	double s = cd_track_time(t);
 	*time -= s;
@@ -412,7 +412,7 @@ static int cdda_play(const char *cue)
 	int speed = 8;
 	const char *e = getenv("MC_CD_SPEED");
 	if (e && atoi(e) > 0) speed = atoi(e);
-	if (cd_fd >= 0 && ioctl(cd_fd, CDROM_SELECT_SPEED, speed)) printf("mediacenter: velocità del lettore non impostata\n");
+	if (cd_fd >= 0 && ioctl(cd_fd, CDROM_SELECT_SPEED, speed)) printf("mediacenter: drive speed not set\n");
 
 	cd.ring = (uint8_t *)malloc((size_t)CD_CAP * RAW_SECTOR);
 	const int io_size = 16 * RAW_SECTOR;
@@ -439,7 +439,7 @@ static int cdda_play(const char *cue)
 		return -1;
 	}
 	media_io = avio_alloc_context(io_buf, io_size, 0, NULL, cd_io_read, NULL, cd_io_seek);
-	printf("mediacenter: CD audio, tracce %d-%d, %d:%02d, settori %d-%d, velocità %dx\n", first, last,
+	printf("mediacenter: audio CD, tracks %d-%d, %d:%02d, sectors %d-%d, speed %dx\n", first, last,
 		(cd.end - cd.start) / 75 / 60, (cd.end - cd.start) / 75 % 60, cd.start, cd.end, speed);
 
 	int r = END_DONE;
@@ -452,7 +452,7 @@ static int cdda_play(const char *cue)
 		if (!(mc.audio_only && fb_menu)) fb_native(0, 0, 0);
 		media_close();
 	}
-	else fprintf(stderr, "mediacenter: CD audio non leggibile\n");
+	else fprintf(stderr, "mediacenter: audio CD not readable\n");
 	cdda_on = 0;
 
 	pthread_mutex_lock(&cd.lock);
@@ -460,7 +460,7 @@ static int cdda_play(const char *cue)
 	pthread_cond_broadcast(&cd.cond);
 	pthread_mutex_unlock(&cd.lock);
 	pthread_join(cd.thread, NULL);
-	printf("mediacenter: CD audio: %d settori riletti, %d illeggibili (silenzio)\n", cd.reread, cd.bad);
+	printf("mediacenter: audio CD: %d sectors read again, %d unreadable (silence)\n", cd.reread, cd.bad);
 	if (media_io)
 	{
 		av_freep(&media_io->buffer);

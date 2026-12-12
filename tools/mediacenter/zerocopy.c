@@ -270,15 +270,15 @@ static void zcp_diag(double t)
 	if (!zd.w_start) zd.w_start = t;
 	if (t - zd.w_start < 10) return;
 	if (dd.on)
-		printf("mediacenter: diag zero-copy %.0f s: %d immagini disegnate dal core (attesa media %.1f ms, lavoro del core %.1f ms), "
-			"dal ARM %d troppo recenti e %d per altri motivi\n",
+		printf("mediacenter: diag zero-copy %.0f s: %d pictures drawn by the core (average wait %.1f ms, core work %.1f ms), "
+			"by the ARM %d too recent and %d for other reasons\n",
 			mc.clock, zd.w_core, zd.w_core ? 1000 * zd.w_wait / zd.w_core : 0, zd.w_core ? zd.w_cycles / zd.w_core / 108000.0 : 0,
 			zd.w_young, zd.w_other);
 	if (dd.on && od.w_pics)
-		printf("mediacenter: diag comandi sopra l'acceleratore %.0f s: %d immagini, rilettura %.1f ms, mescolamento e scrittura %.1f ms per immagine\n",
+		printf("mediacenter: diag controls over the accelerator %.0f s: %d pictures, read back %.1f ms, blend and write %.1f ms per picture\n",
 			mc.clock, od.w_pics, 1000 * od.w_read / od.w_pics, 1000 * od.w_blend / od.w_pics);
 	if (dd.on && od.w_core)
-		printf("mediacenter: diag comandi sopra l'acceleratore %.0f s: %d immagini mescolate dal core, preparazione %.2f ms per immagine\n",
+		printf("mediacenter: diag controls over the accelerator %.0f s: %d pictures blended by the core, preparation %.2f ms per picture\n",
 			mc.clock, od.w_core, 1000 * od.w_prep / od.w_core);
 	od.w_pics = od.w_core = 0;
 	od.w_read = od.w_blend = od.w_prep = 0;
@@ -290,14 +290,14 @@ static void zcp_diag(double t)
 static void zcp_report(void)
 {
 	if (!zd.core && !zd.young && !zd.other) return;
-	printf("mediacenter: diag zero-copy: %d immagini disegnate dal core (attesa media %.1f ms, lavoro del core %.1f ms), "
-		"dal ARM %d troppo recenti e %d per altri motivi, pagine spostate %d\n",
+	printf("mediacenter: diag zero-copy: %d pictures drawn by the core (average wait %.1f ms, core work %.1f ms), "
+		"by the ARM %d too recent and %d for other reasons, pages moved %d\n",
 		zd.core, zd.core ? 1000 * zd.wait / zd.core : 0, zd.core ? zd.cycles / zd.core / 108000.0 : 0, zd.young, zd.other, zd.moved);
 	if (od.pics)
-		printf("mediacenter: diag comandi sopra l'acceleratore: %d immagini, rilettura %.1f ms, mescolamento e scrittura %.1f ms per immagine\n",
+		printf("mediacenter: diag controls over the accelerator: %d pictures, read back %.1f ms, blend and write %.1f ms per picture\n",
 			od.pics, 1000 * od.read / od.pics, 1000 * od.blend / od.pics);
 	if (od.core)
-		printf("mediacenter: diag comandi sopra l'acceleratore: %d immagini mescolate dal core, preparazione %.2f ms per immagine\n",
+		printf("mediacenter: diag controls over the accelerator: %d pictures blended by the core, preparation %.2f ms per picture\n",
 			od.core, 1000 * od.prep / od.core);
 }
 
@@ -409,7 +409,7 @@ static int zcp_draw(AVFrame *f, int rows)
 				f->data[2] + (size_t)y * f->linesize[2], fb_w);
 			bad = memcmp(ref, fb_mem + (size_t)y * fb_stride, (size_t)fb_w * 2) != 0;
 		}
-		printf("mediacenter: diag zero-copy: prova del core %s (%.1f ms)\n", bad ? "FALLITA, disegna il ARM" : "riuscita", 1000 * (t1 - t0));
+		printf("mediacenter: diag zero-copy: core check %s (%.1f ms)\n", bad ? "FAILED, the ARM draws" : "passed", 1000 * (t1 - t0));
 		if (bad)
 		{
 			zcp_broken = 1;

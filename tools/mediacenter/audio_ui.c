@@ -143,7 +143,7 @@ static void eq_load(void)
 		fclose(f);
 	}
 	for (int b = 0; b < 6; b++) eq_design(b);
-	printf("mediacenter: equalizzatore %d %d %d %d %d %d dB, volume %d dB\n", eq_gain[0], eq_gain[1], eq_gain[2], eq_gain[3], eq_gain[4], eq_gain[5], eq_vol);
+	printf("mediacenter: equalizer %d %d %d %d %d %d dB, volume %d dB\n", eq_gain[0], eq_gain[1], eq_gain[2], eq_gain[3], eq_gain[4], eq_gain[5], eq_vol);
 }
 
 static void eq_save(void)
@@ -153,7 +153,7 @@ static void eq_save(void)
 	if (!f) return;
 	fprintf(f, "MC_EQ=%d,%d,%d,%d,%d,%d\nMC_VOL=%d\n", eq_gain[0], eq_gain[1], eq_gain[2], eq_gain[3], eq_gain[4], eq_gain[5], eq_vol);
 	fclose(f);
-	printf("mediacenter: equalizzatore salvato %d %d %d %d %d %d dB, volume %d dB\n", eq_gain[0], eq_gain[1], eq_gain[2], eq_gain[3], eq_gain[4], eq_gain[5], eq_vol);
+	printf("mediacenter: equalizer saved %d %d %d %d %d %d dB, volume %d dB\n", eq_gain[0], eq_gain[1], eq_gain[2], eq_gain[3], eq_gain[4], eq_gain[5], eq_vol);
 }
 
 static void eq_set(int b, int g)
@@ -1112,7 +1112,7 @@ static int aui_begin(void)
 	aui.t0 = aui.last_t = aui.next_t = now_seconds();
 	aui.on = 1;
 	fb_present_hook = aui_copy;
-	fprintf(stderr, "mediacenter: schermata audio %dx%d (frame buffer %dx%d)\n", AUI_W, aui.h, fb_w, fb_h);
+	fprintf(stderr, "mediacenter: audio screen %dx%d (frame buffer %dx%d)\n", AUI_W, aui.h, fb_w, fb_h);
 	return 1;
 }
 
@@ -1121,9 +1121,9 @@ static void aui_end(void)
 	if (aui.on && aui.frames)
 	{
 		double s = aui.last_t - aui.t0;
-		printf("mediacenter: schermata audio: %d immagini in %.0f s (%.1f al secondo), disegno e copia medio %.1f ms (copia %.1f), peggiore %.1f ms%s\n",
+		printf("mediacenter: audio screen: %d pictures in %.0f s (%.1f per second), average draw and copy %.1f ms (copy %.1f), worst %.1f ms%s\n",
 			aui.frames, s, s > 0 ? aui.frames / s : 0, 1000 * aui.draw_sum / aui.frames, 1000 * aui.copy_sum / aui.frames,
-			1000 * aui.draw_max, aui_saver ? ", salvaschermo" : "");
+			1000 * aui.draw_max, aui_saver ? ", screen saver" : "");
 	}
 	if (aui.on && aui.eq_open) eq_save();
 	aui.on = 0;
@@ -1143,7 +1143,7 @@ static int aui_key(int code, double t)
 	{
 		if (aui.eq_open) { aui.eq_open = 0; eq_save(); }
 		aui_saver = !aui_saver;
-		printf("mediacenter: salvaschermo %s\n", aui_saver ? "acceso" : "spento");
+		printf("mediacenter: screen saver %s\n", aui_saver ? "on" : "off");
 		return 1;
 	}
 	// X (the exit question) shows the normal screen
@@ -1212,7 +1212,7 @@ static void aui_cut_sound(void)
 		if (!kill(pid, SIGTERM)) n++;
 	}
 	closedir(d);
-	printf("mediacenter: suono del brano fermato subito (%d)\n", n);
+	printf("mediacenter: track sound stopped at once (%d)\n", n);
 }
 
 // B (stop) on an audio file: the sound already sent (pipe, aplay and the
@@ -1235,7 +1235,7 @@ static void aui_stop_sound(void)
 	}
 	pthread_cond_signal(&audio_cond);
 	pthread_mutex_unlock(&audio_lock);
-	printf("mediacenter: stop, uscita audio azzerata con silenzio\n");
+	printf("mediacenter: stop, audio output cleared with silence\n");
 }
 
 // Back to the list from an audio file: after aplay was stopped, the MiSTer
@@ -1249,7 +1249,7 @@ static void aui_silence(void)
 	static const int16_t zero[2400 * 2];
 	for (int i = 0; i < 5; i++) fwrite(zero, 4, 2400, f); // 0.25 s
 	pclose(f);
-	printf("mediacenter: uscita audio azzerata con silenzio\n");
+	printf("mediacenter: audio output cleared with silence\n");
 }
 
 // Called at every round of the player: draws and shows the next picture
