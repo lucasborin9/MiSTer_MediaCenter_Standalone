@@ -389,6 +389,8 @@ static int zcp_draw(AVFrame *f, int rows)
 	if (!ok || m[17])
 	{
 		fprintf(stderr, "mediacenter: zero-copy: the core %s, the ARM draws\n", ok ? "refused the picture" : "does not answer");
+		printf("mediacenter: diag zero-copy mailbox: player %08x %08x %08x %08x, core %08x %08x %08x\n",
+			m[0], m[1], m[2], m[3], m[16], m[17], m[18]);
 		zcp_broken = 1;
 		zd.other++; zd.w_other++;
 		return 0;

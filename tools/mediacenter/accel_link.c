@@ -539,6 +539,10 @@ static int al_open(char *why, size_t why_len)
 	if (al_session())
 	{
 		snprintf(why, why_len, "the core does not answer (a core without the accelerator)");
+		// what the core left in the mailbox (16 "ACOK", 17 session, 18-20)
+		volatile uint32_t *m = al.mb;
+		printf("mediacenter: diag acceleratore mailbox: player %08x %08x %08x %08x %08x, core %08x %08x %08x %08x %08x\n",
+			m[0], m[1], m[2], m[3], m[4], m[16], m[17], m[18], m[19], m[20]);
 		// the core may still look: the mailbox says nobody is there
 		al.mb[0] = 0;
 		al_ring_free();
