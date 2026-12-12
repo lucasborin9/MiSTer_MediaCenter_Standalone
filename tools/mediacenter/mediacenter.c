@@ -1894,6 +1894,26 @@ static void pack_yuyv(uint8_t *dst, const uint8_t *y, const uint8_t *u, const ui
 	}
 }
 
+// One row of 10-bit samples (16 bits each) as 8-bit samples, rounded
+// (H.264 High 10, HEVC Main 10: to_8bit).
+static void row_10to8(uint8_t *dst, const uint16_t *src, int w)
+{
+	int x = 0;
+#if defined(__arm__)
+	for (; x + 16 <= w; x += 16)
+	{
+		uint8x8_t a = vqrshrn_n_u16(vld1q_u16(src + x), 2);
+		uint8x8_t b = vqrshrn_n_u16(vld1q_u16(src + x + 8), 2);
+		vst1q_u8(dst + x, vcombine_u8(a, b));
+	}
+#endif
+	for (; x < w; x++)
+	{
+		unsigned s = (src[x] + 2u) >> 2;
+		dst[x] = s > 255 ? 255 : (uint8_t)s;
+	}
+}
+
 // pack_yuyv for a picture wider than the framebuffer: output pixel x takes
 // source pixel map[x] (the same nearest-pixel choice as the RGB path), and
 // each output pair takes the colour of its first pixel's source pair.
@@ -2340,9 +2360,49 @@ static void yuv_draw(void)
 	}
 }
 
+// A 10-bit 4:2:0 picture (H.264 High 10, HEVC Main 10) as an 8-bit one, so
+// it takes the YUV path (the FPGA converts the colours and scales) instead of
+// swscale to RGB on the ARM. In light mode only the lines that are shown are
+// converted. Returns f itself for any other format or when out of memory.
+static AVFrame *to_8bit(AVFrame *f)
+{
+	if (f->format != AV_PIX_FMT_YUV420P10LE || !f->data[0] || f->width <= 0 || f->height <= 0) return f;
+	// two pictures in turn: the one drawn last is still held (yuv_last)
+	static AVFrame *c[2];
+	static int k, said;
+	k ^= 1;
+	if (!c[k]) c[k] = av_frame_alloc();
+	AVFrame *o = c[k];
+	if (!o) return f;
+	if (o->width != f->width || o->height != f->height || !o->data[0])
+	{
+		av_frame_unref(o);
+		o->format = AV_PIX_FMT_YUV420P;
+		o->width = f->width;
+		o->height = f->height;
+		if (av_frame_get_buffer(o, 64) < 0) { av_frame_unref(o); return f; }
+	}
+	if (av_frame_make_writable(o) < 0) return f;
+	av_frame_copy_props(o, f);
+	int half = half_lines && !(f->flags & AV_FRAME_FLAG_INTERLACED);
+	int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
+	for (int y = 0; y < f->height; y += half ? 2 : 1)
+		row_10to8(o->data[0] + (size_t)y * o->linesize[0], (const uint16_t *)(f->data[0] + (size_t)y * f->linesize[0]), f->width);
+	for (int p = 1; p < 3; p++)
+		for (int y = 0; y < ch; y++)
+			row_10to8(o->data[p] + (size_t)y * o->linesize[p], (const uint16_t *)(f->data[p] + (size_t)y * f->linesize[p]), cw);
+	if (!said)
+	{
+		said = 1;
+		fprintf(stderr, "mediacenter: 10-bit pictures drawn as 8-bit YUV (%dx%d%s)\n", f->width, f->height, half ? ", every other line" : "");
+	}
+	return o;
+}
+
 // Converts and draws a decoded picture.
 static void draw_video_frame(AVFrame *f)
 {
+	f = to_8bit(f);
 	// the video's own aspect, or the format fixed in Regola CRT
 	fb_aspect = aspect_used(native_w ? def_w : fb_w, native_w ? def_h : fb_h);
 	// Light mode: every other line, as a picture of half the height.
