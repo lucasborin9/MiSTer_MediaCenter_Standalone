@@ -193,6 +193,18 @@ end
 wire [13:0] fbc_stride;
 
 
+// Bus counters for diagnosis, read by the player in the control block
+// (words 24-27): mc_zc and mc_acc never answered on MMC_Core.
+reg [31:0] dbg_zwant = 0, dbg_zxfer = 0, dbg_awant = 0;
+reg [23:0] dbg_axfer = 0;
+always @(posedge clk_sys) begin
+	if (zc_want) dbg_zwant <= dbg_zwant + 1'd1;
+	if ((zc_rd || zc_we) && zc_grant && !DDRAM_BUSY) dbg_zxfer <= dbg_zxfer + 1'd1;
+	if (acc_want) dbg_awant <= dbg_awant + 1'd1;
+	if ((acc_rd || acc_we) && acc_grant && !DDRAM_BUSY) dbg_axfer <= dbg_axfer + 1'd1;
+end
+wire [127:0] ctl_dbg = {FB, 7'd0, dbg_axfer, dbg_awant, dbg_zxfer, dbg_zwant};
+
 mc_ctl mc_ctl
 (
 	.clk(clk_sys),
@@ -213,6 +225,7 @@ mc_ctl mc_ctl
 	.mode(out_mode),
 	.osd(osd_req),
 	.status(status[63:0]),
+	.dbg(ctl_dbg),
 	.st_in(st_in),
 	.st_cnt(st_cnt),
 

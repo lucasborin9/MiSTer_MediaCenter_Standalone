@@ -289,6 +289,7 @@ static void zcp_diag(double t)
 
 static void zcp_report(void)
 {
+	cl_bus_diag("end of the video");
 	if (!zd.core && !zd.young && !zd.other) return;
 	printf("mediacenter: diag zero-copy: %d pictures drawn by the core (average wait %.1f ms, core work %.1f ms), "
 		"by the ARM %d too recent and %d for other reasons, pages moved %d\n",
@@ -391,6 +392,7 @@ static int zcp_draw(AVFrame *f, int rows)
 		fprintf(stderr, "mediacenter: zero-copy: the core %s, the ARM draws\n", ok ? "refused the picture" : "does not answer");
 		printf("mediacenter: diag zero-copy mailbox: player %08x %08x %08x %08x, core %08x %08x %08x\n",
 			m[0], m[1], m[2], m[3], m[16], m[17], m[18]);
+		cl_bus_diag("zero-copy silent");
 		zcp_broken = 1;
 		zd.other++; zd.w_other++;
 		return 0;
