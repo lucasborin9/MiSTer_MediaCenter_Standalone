@@ -85,13 +85,15 @@ The same as MiSTer MediaCenter: A open / play-pause, B back, X exit, Y subtitles
 - No HD over HDMI: HDMI carries 480i/576i (or 480p/576p). Many HD TVs accept these; 240p/288p may not be shown.
 - Home menu text has no accents, and audio delay moves in 0.05 s steps (the player's Select box has 10 ms steps).
 - Game discs (PSX, Saturn, Mega CD…) are not recognized: use MiSTer MediaCenter or the Physical Disc Main for those.
+- HDMI with S-Video or composite: when `vga_mode` is `svideo` or `cvbs`, the HDMI port carries that encoded signal too. To use HDMI as well, choose RGB or YPbPr.
 
 ### Video formats and the hardware
 
-The FPGA accelerates **8-bit H.264** only (up to 1080p). Everything else is decoded by the DE10-Nano's ARM, two Cortex-A9 cores at 800 MHz:
+The FPGA accelerates **progressive 8-bit H.264** only (up to 1080p). Everything else is decoded by the DE10-Nano's ARM, two Cortex-A9 cores at 800 MHz:
 
 - **HEVC (H.265):** plays at DVD size; 720p may stutter; 1080p is far too heavy to watch.
 - **10-bit video** (H.264 "Hi10P", HEVC Main 10): decoded by the ARM too, with the same limits.
+- **1080i** (interlaced HD H.264, often TV recordings in `.ts`) and **HD MPEG-2**: decoded by the ARM, they may stutter.
 - A hardware HEVC or 10-bit decoder does not fit in the FPGA next to the H.264 accelerator: the chip is nearly full.
 
 **For these files, use Jellyfin.** Put them in a Jellyfin library on a PC: MMC asks the server to convert them while you watch into 8-bit H.264, which the FPGA plays smoothly (files it already plays well are sent as they are). The PC does the heavy work; hardware encoding in Jellyfin (Dashboard → Playback → Transcoding) keeps it light. Or convert the files once to 8-bit H.264 on a computer: 720p or even 576p is plenty for a CRT.

@@ -12,14 +12,14 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install ARM toolchain (same as .devcontainer/Dockerfile)
         run: |
           wget -qO- "https://developer.arm.com/-/media/Files/downloads/gnu-a/10.2-2020.11/binrel/gcc-arm-10.2-2020.11-x86_64-arm-none-linux-gnueabihf.tar.xz?revision=d0b90559-3960-4e4b-9297-7ddbc3e52783&rev=d0b9055939604e4b92977ddbc3e52783&hash=0074C1529DE90C98726B80ED3EE0776C" | tar -xJ -C /opt
           echo "$(echo /opt/gcc-arm-*/bin)" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: ffmpeg-cache
         with:
           path: ffmpeg-arm
@@ -31,7 +31,7 @@ jobs:
           git clone --depth 1 -b n6.1.2 https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
           tools/mediacenter/build_ffmpeg.sh ffmpeg-src "$PWD/ffmpeg-arm"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: dvdnav-cache
         with:
           path: dvdnav-arm
@@ -44,7 +44,7 @@ jobs:
           curl -fsSL https://download.videolan.org/pub/videolan/libdvdnav/6.1.1/libdvdnav-6.1.1.tar.bz2 | tar -xj
           tools/mediacenter/build_dvdnav.sh libdvdread-6.1.3 libdvdnav-6.1.1 "$PWD/dvdnav-arm"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: xmp-cache
         with:
           path: xmp-arm
@@ -64,7 +64,7 @@ jobs:
 
       # the player, the helper, the setup script and libdvdcss; the core
       # (MMC_Core_<date>.rbf) comes from fpga_mmc_core.yml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mediacenter_core_arm
           path: |

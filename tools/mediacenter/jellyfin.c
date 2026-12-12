@@ -6,9 +6,10 @@
 // are browsed like a folder; a file that this player reads is sent as it is
 // (the original file, so the FPGA accelerator, the CRT output, the audio
 // screen, subtitles and audio tracks work as for a file on the SD card).
-// Only what the player cannot read (HEVC, AV1, VP9, 10-bit H.264, above
-// 1920x1080, TrueHD sound...) is converted by the server to H.264 + AC3
-// (HLS, so seeking works there too).
+// Only what the player cannot read or cannot play smoothly (HEVC, AV1, VP9,
+// 10-bit H.264, above 1920x1080, above DVD size anything but progressive
+// H.264: 1080i, HD MPEG-2, VC-1..., TrueHD sound...) is converted by the
+// server to H.264 + AC3 (HLS, so seeking works there too).
 //
 // The server: MC_JELLYFIN=http://192.168.0.10:8096 in mediacenter.ini, or
 // found on the network (Jellyfin answers a UDP broadcast on port 7359).
@@ -907,6 +908,15 @@ static int jf_direct_ok(jv *src, int audio_item, char *why, size_t wlen)
 			if (!jf_in(codec, jf_video_ok)) { snprintf(why, wlen, "video %s", codec); video_bad = 1; }
 			else if (w > 1920 || h > 1088) { snprintf(why, wlen, "video %dx%d", w, h); video_bad = 1; }
 			else if (depth > 8 || strstr(prof, "10")) { snprintf(why, wlen, "video %s %d bit", codec, depth > 8 ? depth : 10); video_bad = 1; }
+			// Above DVD size only progressive 8-bit 4:2:0 H.264 goes to the
+			// FPGA accelerator; the rest (1080i, HD MPEG-2, VC-1, DivX...)
+			// would be decoded by the ARM and stutter. The server converts
+			// it (and deinterlaces it) to progressive H.264.
+			else if (h > 576 && (strcmp(codec, "h264") || jv_num(s, "IsInterlaced", 0) || strstr(prof, "4:2:2") || strstr(prof, "4:4:4")))
+			{
+				snprintf(why, wlen, "video %s %dx%d%s", codec, w, h, jv_num(s, "IsInterlaced", 0) ? "i" : "");
+				video_bad = 1;
+			}
 			if (video_bad) return 0;
 		}
 		else if (!strcmp(type, "Audio") && !jv_num(s, "IsExternal", 0))

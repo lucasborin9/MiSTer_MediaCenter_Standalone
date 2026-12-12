@@ -85,13 +85,15 @@ Os mesmos do MiSTer MediaCenter: A abrir / play-pause, B voltar, X sair, Y legen
 - Sem HD pelo HDMI: o HDMI leva 480i/576i (ou 480p/576p). Muitas TVs HD aceitam; 240p/288p pode não aparecer.
 - O texto do menu Home não tem acentos, e o atraso do áudio anda em passos de 0,05 s (a caixa Select do player tem passos de 10 ms).
 - Discos de jogos (PSX, Saturn, Mega CD…) não são reconhecidos: para eles use o MiSTer MediaCenter ou o Main Physical Disc.
+- HDMI com S-Video ou composto: quando o `vga_mode` é `svideo` ou `cvbs`, a porta HDMI também leva esse sinal codificado. Para usar o HDMI junto, escolha RGB ou YPbPr.
 
 ### Formatos de vídeo e o hardware
 
-O FPGA acelera só **H.264 de 8 bits** (até 1080p). O resto é decodificado pelo ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz:
+O FPGA acelera só **H.264 progressivo de 8 bits** (até 1080p). O resto é decodificado pelo ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz:
 
 - **HEVC (H.265):** toca em tamanho de DVD; 720p pode engasgar; 1080p é pesado demais para assistir.
 - **Vídeo de 10 bits** (H.264 "Hi10P", HEVC Main 10): também decodificado pelo ARM, com os mesmos limites.
+- **1080i** (H.264 HD entrelaçado, muitas vezes gravações de TV em `.ts`) e **MPEG-2 HD**: decodificados pelo ARM, podem engasgar.
 - Um decodificador de HEVC ou de 10 bits em hardware não cabe no FPGA junto com o acelerador H.264: o chip está quase cheio.
 
 **Para esses arquivos, use o Jellyfin.** Coloque-os numa biblioteca do Jellyfin num PC: o MMC pede ao servidor que os converta enquanto você assiste para H.264 de 8 bits, que o FPGA toca com fluidez (os arquivos que ele já toca bem são enviados como estão). O PC faz o trabalho pesado; a codificação por hardware do Jellyfin (Painel → Reprodução → Transcodificação) deixa isso leve. Ou converta os arquivos uma vez para H.264 de 8 bits num computador: 720p ou até 576p é mais que suficiente para uma CRT.

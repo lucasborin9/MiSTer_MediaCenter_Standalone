@@ -12,7 +12,7 @@ jobs:
   engine:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Synthesis, fit and timing with Quartus
         run: |
           Q="docker run --rm -v $PWD/accel:/build -w /build/syn theypsilon/quartus-lite-c5:17.0.2"
