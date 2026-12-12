@@ -86,6 +86,16 @@ Os mesmos do MiSTer MediaCenter: A abrir / play-pause, B voltar, X sair, Y legen
 - O texto do menu Home não tem acentos, e o atraso do áudio anda em passos de 0,05 s (a caixa Select do player tem passos de 10 ms).
 - Discos de jogos (PSX, Saturn, Mega CD…) não são reconhecidos: para eles use o MiSTer MediaCenter ou o Main Physical Disc.
 
+### Formatos de vídeo e o hardware
+
+O FPGA acelera só **H.264 de 8 bits** (até 1080p). O resto é decodificado pelo ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz:
+
+- **HEVC (H.265):** toca em tamanho de DVD; 720p pode engasgar; 1080p é pesado demais para assistir.
+- **Vídeo de 10 bits** (H.264 "Hi10P", HEVC Main 10): também decodificado pelo ARM, com os mesmos limites.
+- Um decodificador de HEVC ou de 10 bits em hardware não cabe no FPGA junto com o acelerador H.264: o chip está quase cheio.
+
+**Para esses arquivos, use o Jellyfin.** Coloque-os numa biblioteca do Jellyfin num PC: o MMC pede ao servidor que os converta enquanto você assiste para H.264 de 8 bits, que o FPGA toca com fluidez (os arquivos que ele já toca bem são enviados como estão). O PC faz o trabalho pesado; a codificação por hardware do Jellyfin (Painel → Reprodução → Transcodificação) deixa isso leve. Ou converta os arquivos uma vez para H.264 de 8 bits num computador: 720p ou até 576p é mais que suficiente para uma CRT.
+
 ## Relatar um problema
 
 Abra uma [Issue](../../issues) com o que você fez, a saída de vídeo que usa e estes arquivos, copiados antes de desligar (o `/tmp` é apagado a cada reinício): `/tmp/mmc_core.log` e `/tmp/mmc_core_helper.log`.

@@ -1,5 +1,10 @@
 > Developed with the help of AI (Anthropic's Claude).
 
+**Next version (not released yet):**
+
+- **HEVC (H.265) files play** instead of giving sound only: smoothly at DVD size; 1080p is too heavy for the ARM, so play those through Jellyfin (the server converts them). See README → Limits.
+- **10-bit video** (H.264 Hi10P, HEVC Main 10) goes to the screen through the FPGA's colour conversion instead of the ARM's.
+
 **MMC_Core 1.0** is the first release of MiSTer MediaCenter Standalone: [MiSTer MediaCenter](https://github.com/lucasborin9/MiSTer_MediaCenter) as a normal core in `_Utility`, running on the **official MiSTer Main** and updated by **Update All**.
 
 **What's in it:**
