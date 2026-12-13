@@ -51,7 +51,8 @@ module mc_bus4 #(parameter ZT = 16, parameter AT = 256)
 	output        rd,
 	output        we,
 	output [63:0] din,
-	output        idle
+	output        idle,
+	output  [1:0] who        // whose transfers and words these are: 0 m, 1 c, 2 z, 3 a
 );
 
 reg       csel = 0, zsel = 0, asel = 0;
@@ -103,5 +104,6 @@ assign rd      = csel ? c_rd    : zsel ? z_rd    : asel ? a_rd    : m_rd;
 assign we      = (csel & c_we) | (zsel & z_we) | (asel & a_we);
 assign din     = csel ? c_din : asel ? a_din : z_din;
 assign idle    = m_idle & ~csel & ~zsel & ~asel;
+assign who     = csel ? 2'd1 : zsel ? 2'd2 : asel ? 2'd3 : 2'd0;
 
 endmodule

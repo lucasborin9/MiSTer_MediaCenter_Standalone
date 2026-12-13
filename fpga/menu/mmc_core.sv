@@ -224,7 +224,22 @@ always @(posedge clk_sys) begin
 	if (acc_want) dbg_awant <= dbg_awant + 1'd1;
 	if ((acc_rd || acc_we) && acc_grant && !ddr_busy) dbg_axfer <= dbg_axfer + 1'd1;
 end
-wire [127:0] ctl_dbg = {FB, rst_seen, dbg_axfer, dbg_awant, dbg_zxfer, dbg_zwant};
+// Words asked minus words received, for each master (words 28-31): a
+// few in flight at most when all is well; growing for one master and
+// falling for another: words given to the wrong one; growing alone: words
+// the memory never sent.
+wire [1:0] bus_who;
+reg [31:0] lost_m = 0, lost_c = 0, lost_z = 0, lost_a = 0;
+wire [31:0] lost_d = ((DDRAM_RD && !DDRAM_BUSY) ? {24'd0, DDRAM_BURSTCNT} : 32'd0) - {31'd0, DDRAM_DOUT_READY};
+always @(posedge clk_sys)
+	case (bus_who)
+		0: lost_m <= lost_m + lost_d;
+		1: lost_c <= lost_c + lost_d;
+		2: lost_z <= lost_z + lost_d;
+		3: lost_a <= lost_a + lost_d;
+	endcase
+wire [255:0] ctl_dbg = {lost_c, lost_m, lost_a, lost_z,
+                        FB, rst_seen, dbg_axfer, dbg_awant, dbg_zxfer, dbg_zwant};
 
 mc_ctl mc_ctl
 (
@@ -366,7 +381,8 @@ mc_bus4 mc_bus
 	.rd(bus_rd),
 	.we(bus_we),
 	.din(bus_din),
-	.idle(bus_idle)
+	.idle(bus_idle),
+	.who(bus_who)
 );
 
 assign DDRAM_ADDR     = bus_addr;
