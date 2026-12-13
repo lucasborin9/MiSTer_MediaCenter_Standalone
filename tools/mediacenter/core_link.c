@@ -279,6 +279,17 @@ static int cl_disc_new(void)
 	return put_in;
 }
 
+// Notes the buttons pressed since the last look. Also called while the main
+// loop waits for the network (a seek, fast forward): a press and release
+// during the wait would otherwise never be seen.
+static void cl_joy_sample(void)
+{
+	if (!cl_w || cl_w[16] != CL_MAGIC_OUT) return;
+	uint32_t joy = cl_w[18];
+	cl_joy_new |= joy & ~cl_joy_old;
+	cl_joy_old = joy;
+}
+
 static int cl_input(double now)
 {
 	if (!cl_w) return -1;
@@ -286,9 +297,7 @@ static int cl_input(double now)
 	if (cl_w[16] != CL_MAGIC_OUT) return 0;
 	cl_osd_poll(now);
 
-	uint32_t joy = cl_w[18];
-	cl_joy_new |= joy & ~cl_joy_old;
-	cl_joy_old = joy;
+	cl_joy_sample();
 	static const int keys[14] = {
 		KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP,
 		KEY_ENTER, KEY_ESC, KEY_TAB, KEY_SPACE,   // A, B, X, Y

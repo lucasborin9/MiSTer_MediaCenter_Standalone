@@ -500,9 +500,13 @@ static int rd_is_net(const char *path)
 }
 
 // FFmpeg's interrupt callback: a read under way stops when the thread is told to.
+// Called often during a network wait; in the main loop (opening, a seek) it
+// also notes the buttons pressed meanwhile.
+static pthread_t rd_main_tid;
 static int rd_interrupt(void *opaque)
 {
 	(void)opaque;
+	if (pthread_equal(pthread_self(), rd_main_tid)) cl_joy_sample();
 	return rd.stop;
 }
 
@@ -589,7 +593,17 @@ static void rd_end(void)
 static int rd_get(AVPacket *pkt)
 {
 	pthread_mutex_lock(&rd.lock);
-	while (!rd.count && !rd.eof && rd_block && rd.on) pthread_cond_wait(&rd.cond, &rd.lock);
+	// waits in steps, noting the buttons pressed meanwhile (the main loop
+	// waits here for the network after a seek and in fast forward)
+	while (!rd.count && !rd.eof && rd_block && rd.on)
+	{
+		struct timespec ts;
+		clock_gettime(CLOCK_REALTIME, &ts);
+		ts.tv_nsec += 20000000;
+		if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+		pthread_cond_timedwait(&rd.cond, &rd.lock, &ts);
+		cl_joy_sample();
+	}
 	int r;
 	if (rd.count)
 	{
@@ -646,6 +660,7 @@ static int media_open(const char *path)
 	{
 		// the reading thread can stop a read under way (rd_end)
 		mc.fmt = avformat_alloc_context();
+		rd_main_tid = pthread_self();
 		if (mc.fmt) mc.fmt->interrupt_callback.callback = rd_interrupt;
 	}
 	AVDictionary *opts = NULL;
