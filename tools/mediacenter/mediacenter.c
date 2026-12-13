@@ -2861,6 +2861,17 @@ static void media_resume(double t)
 	preroll_start();
 }
 
+// A jump (left, right, chapters, another audio track). Over the network the
+// reading thread needs a moment for the new place (Jellyfin may start
+// converting there): the clock would run on meanwhile and every picture
+// arrive late, all skipped. So there it waits for the first picture and the
+// reserve, as after fast forward; elsewhere a plain seek, as before.
+static void media_jump(double t)
+{
+	if (rd.on) media_resume(t);
+	else media_seek(t);
+}
+
 static int num_chapters(void)
 {
 	if (cdda_on) return cd_chapters();
@@ -3068,10 +3079,10 @@ static int media_play(int in_playlist)
 				else if (num_chapters())
 				{
 					int c = chapter_index(mc.clock) + 1;
-					if (c < num_chapters()) media_seek(chapter_start(c));
+					if (c < num_chapters()) media_jump(chapter_start(c));
 					else if (in_playlist && svcd_on) result = END_NEXT; // next track
 				}
-				else media_seek(mc.clock + MC_SKIP_SECONDS);
+				else media_jump(mc.clock + MC_SKIP_SECONDS);
 				break;
 			case KEY_LEFT:
 				if (in_playlist && mc.audio_only && mc.clock < 3.0) result = END_PREV;
@@ -3081,9 +3092,9 @@ static int media_play(int in_playlist)
 					int c = chapter_index(mc.clock);
 					if (c >= 0 && mc.clock - chapter_start(c) < 3.0) c--;
 					if (c < 0 && in_playlist && svcd_on && mc.clock < 3.0) result = END_PREV; // previous track
-					else media_seek(c >= 0 ? chapter_start(c) : 0);
+					else media_jump(c >= 0 ? chapter_start(c) : 0);
 				}
-				else media_seek(mc.clock - MC_SKIP_SECONDS);
+				else media_jump(mc.clock - MC_SKIP_SECONDS);
 				break;
 			case KEY_PAGEDOWN:
 			case KEY_FASTFORWARD:
@@ -3105,7 +3116,7 @@ static int media_play(int in_playlist)
 				{
 					double at = mc.clock;
 					open_audio_track((mc.audio_track + 1) % mc.num_audio_tracks);
-					media_seek(at);
+					media_jump(at);
 				}
 				else audio_mode = (audio_mode + 1) % 3;
 				break;
