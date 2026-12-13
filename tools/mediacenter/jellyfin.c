@@ -1018,7 +1018,7 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 		if (fps > 30.5) snprintf(fr, sizeof(fr), "&MaxFramerate=30");
 		snprintf(url, sizeof(url), "%s/Videos/%s/master.m3u8?MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s"
 			"&VideoCodec=h264&AudioCodec=ac3&MaxWidth=%d&MaxHeight=%d&MaxVideoBitDepth=8&VideoBitrate=%d%s"
-			"&AudioBitrate=448000&MaxAudioChannels=6&TranscodingMaxAudioChannels=6&SegmentContainer=ts&BreakOnNonKeyFrames=false",
+			"&AudioBitrate=448000&MaxAudioChannels=6&TranscodingMaxAudioChannels=6&SegmentContainer=ts&SegmentLength=6&BreakOnNonKeyFrames=false",
 			jf_server, it->id, src_id, jf_devid, session, mw, mh, rate, fr);
 	}
 	if (direct) printf("mediacenter: Jellyfin: %s, original file\n", name);
@@ -1039,6 +1039,12 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 	av_dict_set(&media_opts, "reconnect", "1", 0);
 	av_dict_set(&media_opts, "reconnect_on_network_error", "1", 0);
 	av_dict_set(&media_opts, "reconnect_delay_max", "5", 0);
+	// HLS (converted video): the player reads in its main loop, and each new
+	// segment was a request it waited for (250-430 ms every 3 s, about 7
+	// pictures dropped). Keep the connection open and fetch the next segment
+	// on a second one while this one plays; the segments are 6 s long.
+	av_dict_set(&media_opts, "http_persistent", "1", 0);
+	av_dict_set(&media_opts, "http_multiple", "1", 0);
 	if (media_open(url))
 	{
 		av_dict_free(&media_opts);

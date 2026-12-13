@@ -842,6 +842,11 @@ static struct
 	int peaks, run, run_max, w_peaks, w_run_max;
 } dd;
 
+// Stream reads (av_read_frame, in the main loop) that took long: a network
+// source waits there for the server. Counted in the decoder's 10 s window.
+static int rd_slow;
+static double rd_worst;
+
 static void dec_diag_reset(void)
 {
 	const char *e = getenv("MC_DIAG");
@@ -887,10 +892,12 @@ static void dec_diag_add(double t0, double t1, int skipping, int size)
 		if (rate > dd.rate_max) dd.rate_max = rate;
 		printf("mediacenter: diag decoder %.0f s: %d pictures decoded, average %.1f ms, worst %.1f ms, %d over %.1f ms, "
 			"%d skipped to catch up; shown %d, dropped late %d; peaks over %.1f ms %d, longest run over %.1f ms %d; "
-			"bitrate video %.2f Mbit/s\n",
+			"bitrate video %.2f Mbit/s; stream reads over 100 ms %d (worst %.0f ms)\n",
 			mc.clock, dd.w_n, dd.w_n ? 1000 * dd.w_sum / dd.w_n : 0, 1000 * dd.w_max, dd.w_over, 1000 * dd.budget,
 			dd.w_skipped, frames_shown - dd.w_shown, frames_dropped - dd.w_dropped,
-			2000 * dd.budget, dd.w_peaks, 1000 * dd.budget, dd.w_run_max, rate / 1e6);
+			2000 * dd.budget, dd.w_peaks, 1000 * dd.budget, dd.w_run_max, rate / 1e6, rd_slow, 1000 * rd_worst);
+		rd_slow = 0;
+		rd_worst = 0;
 		dd.w_bytes = 0;
 		dd.w_pkts = 0;
 		dd.w_peaks = dd.w_run_max = 0;
@@ -1124,7 +1131,11 @@ static int decode_step(void)
 		return 0;
 	}
 
+	double rd_t0 = now_seconds();
 	int r = av_read_frame(mc.fmt, mc.pkt);
+	double rd_d = now_seconds() - rd_t0;
+	if (rd_d > 0.1) rd_slow++;
+	if (rd_d > rd_worst) rd_worst = rd_d;
 	if (r < 0)
 	{
 		mc.eof = 1;
