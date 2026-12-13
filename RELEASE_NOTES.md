@@ -1,11 +1,13 @@
 > Developed with the help of AI (Anthropic's Claude).
 
-**MMC_Core 1.0.1** is a fix for the player; the core (`MMC_Core_20261211.rbf`) is the same as in 1.0.
+**MMC_Core 1.1** is a big update for the player; the core (`MMC_Core_20261211.rbf`) is the same as in 1.0.
 
+- **Smooth Jellyfin streaming:** the player now reads the stream in a thread of its own, so a slow moment on the network or the server no longer freezes the picture. Converted streams use longer segments and keep one connection open, so there are fewer waits.
+- **Jellyfin brings HD down to DVD size:** anything above DVD size (720p, 1080p, 1080i, in any format) is converted by the server while you watch, to H.264 at 854x480 (1024x576 for 25 fps material), so it plays smoothly; a CRT shows no more than that anyway. Before, Jellyfin sent 1080p, which stuttered.
+- **Jumps and fast forward on Jellyfin streams:** after a jump (left/right, chapters, another audio track) playback waits for the first picture at the new place instead of skipping every picture as late. Buttons pressed while the player waits for the server are no longer missed, so fast forward stops when you press again.
 - **HEVC (H.265) files play** instead of giving sound only: smoothly at DVD size. 1080p HEVC is too heavy for the DE10-Nano's ARM: play it through Jellyfin.
 - **10-bit video** (H.264 Hi10P, HEVC Main 10) goes to the screen through the FPGA's colour conversion instead of the ARM's.
-- **Jellyfin brings HD down to DVD size:** anything above DVD size (720p, 1080p, 1080i, in any format) is converted by the server while you watch, to H.264 at 854x480 (1024x576 for 25 fps material), so it plays smoothly; a CRT shows no more than that anyway. Before, Jellyfin sent 1080p, which stuttered.
-- **README → Limits** explains which formats the hardware plays and when to use Jellyfin. HD files played straight from the SD card or a USB drive are decoded by the ARM and stutter: play them through Jellyfin.
+- **README → Limits** explains which formats the hardware plays and when to use Jellyfin. HD files played straight from the SD card or a USB drive are decoded by the ARM and stutter: play them through Jellyfin. MMC_Core is made for the CRT: SD output, DVD-size video.
 
 **Updating from 1.0:** Update All does it; or replace `MMC_Core/mediacenter_core` with the one in the zip. No need to run the setup script again.
 
