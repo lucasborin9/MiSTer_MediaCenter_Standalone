@@ -4,6 +4,8 @@
 
 [MiSTer MediaCenter](https://github.com/lucasborin9/MiSTer_MediaCenter) (MMC) as a **normal core**: `_Utility/MMC_Core` runs on the **official MiSTer Main** and is kept up to date by **Update All**, like any other core. It plays DVDs, Video CDs, Super Video CDs, video files, music and Jellyfin, made for **CRT TVs at 15 kHz**.
 
+**Made for the CRT.** MMC_Core puts the CRT experience first: it is a media player for a 15 kHz TV, like a DVD player or a VCR. The picture goes out in standard definition (480i/576i, or 480p/576p), and smooth playback comes before resolution: anything above DVD size is brought down to it (see [Video formats and the hardware](#video-formats-and-the-hardware)). HDMI is there for convenience and carries the same SD signal; MMC_Core is not an HD media player.
+
 > The code and documentation were written with the help of Claude, Anthropic's AI, and tested on a real MiSTer.
 
 ## Differences from MiSTer MediaCenter
