@@ -691,7 +691,7 @@ always @(posedge clk) begin
 				// mmc_core.sv). A read that never comes keeps it here, as before.
 				// The mailbox is read anew, as at the start; a new session
 				// resets the engine (S_DRAIN).
-				if (!&dz) dz <= dz + 1'd1;
+				if (~&dz) dz <= dz + 1'd1;
 				else if (!tq_n && q_done && !b_out_s2) begin
 					dz     <= 0;
 					dead   <= 0;
