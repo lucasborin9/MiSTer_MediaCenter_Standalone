@@ -80,7 +80,7 @@ localparam S_WAIT   = 0,  // waiting to look at the mailbox
            S_TABLE  = 4,  // reading the page table
            S_ROWS   = 5,  // making the lines
            S_ANSWER = 6,  // writing the answer
-           S_DEAD   = 7,  // the memory never answered: stay out of the way
+           S_DEAD   = 7,  // the memory never answered: out of the way for a while
            S_MAP    = 8;  // resample: the source pixel of each output pixel
 
 reg  [3:0] state = S_WAIT;
@@ -430,6 +430,7 @@ assign want = (rd_ready || wr_ready) && !ddr_rd && !ddr_we;
 assign idle = !ddr_rd && !ddr_we && !pend && !wr_beats;
 
 reg [19:0] wd = 0;  // watchdog: words that never arrive
+reg [22:0] dz = 0;  // time spent out of the way (S_DEAD)
 // words to the end of rd_off's page, a clock late: a page read waits for the
 // table look-up (lk 0, 1, 3, 2) after every change of rd_off, so it is current
 reg [11:0] pg_end;
@@ -745,7 +746,19 @@ always @(posedge clk) begin
 				end
 			end
 
-		S_DEAD: ;
+		S_DEAD: begin
+				// back after 78 ms, long enough for words that were only late
+				// (they went to no one, or to another master): a lost word
+				// (a core reset, see mmc_core.sv) no longer turns the block off
+				// for good. The mailbox is read anew, as at the start.
+				dz <= dz + 1'd1;
+				if (&dz) begin
+					primed <= 0;
+					poll   <= 0;
+					rd_go  <= 0;
+					state  <= S_WAIT;
+				end
+			end
 	endcase
 end
 

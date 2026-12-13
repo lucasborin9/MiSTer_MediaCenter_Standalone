@@ -41,8 +41,8 @@ static int cl_def_w = 1280, cl_def_h = 720;
 static void cl_bus_diag(const char *when)
 {
 	if (!cl_w) return;
-	printf("mediacenter: diag bus (%s): zero-copy wanted %u cycles, %u transfers; accelerator wanted %u cycles, %u transfers; FB %u\n",
-		when, cl_w[24], cl_w[25], cl_w[26], cl_w[27] & 0xFFFFFFu, cl_w[27] >> 31);
+	printf("mediacenter: diag bus (%s): zero-copy wanted %u cycles, %u transfers; accelerator wanted %u cycles, %u transfers; core resets %u; FB %u\n",
+		when, cl_w[24], cl_w[25], cl_w[26], cl_w[27] & 0xFFFFFFu, (cl_w[27] >> 24) & 0x7Fu, cl_w[27] >> 31);
 }
 
 #define CL_FMT_565  0x04

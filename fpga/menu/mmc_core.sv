@@ -168,6 +168,27 @@ wire        zc_rd, zc_we, zc_want, zc_idle, zc_grant, zc_ready;
 wire        acc_rd, acc_we, acc_want, acc_idle, acc_grant, acc_ready;
 wire        fb_grant, fb_ready, bus_rd, bus_we;
 
+// The Main resets the core (RESET, sysmem's reset_out) around loading it.
+// While that lasts, f2sdram_safe_terminator (sys) passes no new request on
+// but still lets it look taken: a read lost there never answers, and the
+// watchdogs of mc_zc and mc_acc turned them off for good (the picture was
+// on at once, from the control block left in memory). So no read goes out
+// from a clock after RESET rises (the terminator sees it two clocks late)
+// until 256 clocks after it falls: the bus looks busy, the read waits, and
+// no master starts a transfer (own low). A write burst under way goes on.
+reg       rst_s = 1, rst_s2 = 1;
+reg [7:0] rst_cnt = 8'hFF;
+reg [6:0] rst_seen = 0;
+always @(posedge clk_sys) begin
+	rst_s  <= RESET;
+	rst_s2 <= rst_s;
+	if (rst_s) rst_cnt <= 8'hFF;
+	else if (rst_cnt) rst_cnt <= rst_cnt - 1'd1;
+	if (rst_s && !rst_s2 && ~&rst_seen) rst_seen <= rst_seen + 1'd1;
+end
+wire ddr_hold = rst_s || rst_cnt != 0;
+wire ddr_busy = DDRAM_BUSY || (ddr_hold && bus_rd);
+
 /////////////////////   PICTURE SETTINGS (control block)   ///////////////////
 
 wire        FB, WIDE, PILLAR, CROP, FIELDS, VFILTER, MENU_PAL;
@@ -199,11 +220,11 @@ reg [31:0] dbg_zwant = 0, dbg_zxfer = 0, dbg_awant = 0;
 reg [23:0] dbg_axfer = 0;
 always @(posedge clk_sys) begin
 	if (zc_want) dbg_zwant <= dbg_zwant + 1'd1;
-	if ((zc_rd || zc_we) && zc_grant && !DDRAM_BUSY) dbg_zxfer <= dbg_zxfer + 1'd1;
+	if ((zc_rd || zc_we) && zc_grant && !ddr_busy) dbg_zxfer <= dbg_zxfer + 1'd1;
 	if (acc_want) dbg_awant <= dbg_awant + 1'd1;
-	if ((acc_rd || acc_we) && acc_grant && !DDRAM_BUSY) dbg_axfer <= dbg_axfer + 1'd1;
+	if ((acc_rd || acc_we) && acc_grant && !ddr_busy) dbg_axfer <= dbg_axfer + 1'd1;
 end
-wire [127:0] ctl_dbg = {FB, 7'd0, dbg_axfer, dbg_awant, dbg_zxfer, dbg_zwant};
+wire [127:0] ctl_dbg = {FB, rst_seen, dbg_axfer, dbg_awant, dbg_zxfer, dbg_zwant};
 
 mc_ctl mc_ctl
 (
@@ -213,7 +234,7 @@ mc_ctl mc_ctl
 	.ddr_rd(ctl_rd),
 	.ddr_we(ctl_we),
 	.ddr_din(ctl_din),
-	.ddr_busy(DDRAM_BUSY),
+	.ddr_busy(ddr_busy),
 	.ddr_dout(DDRAM_DOUT),
 	.ddr_dout_ready(ctl_ready),
 	.grant(ctl_grant),
@@ -274,7 +295,7 @@ mc_zc mc_zc
 	.ddr_rd(zc_rd),
 	.ddr_we(zc_we),
 	.ddr_din(zc_din),
-	.ddr_busy(DDRAM_BUSY),
+	.ddr_busy(ddr_busy),
 	.ddr_dout(DDRAM_DOUT),
 	.ddr_dout_ready(zc_ready),
 	.grant(zc_grant),
@@ -293,7 +314,7 @@ mc_acc mc_acc
 	.ddr_rd(acc_rd),
 	.ddr_we(acc_we),
 	.ddr_din(acc_din),
-	.ddr_busy(DDRAM_BUSY),
+	.ddr_busy(ddr_busy),
 	.ddr_dout(DDRAM_DOUT),
 	.ddr_dout_ready(acc_ready),
 	.grant(acc_grant & FB),
@@ -304,7 +325,7 @@ mc_acc mc_acc
 mc_bus4 mc_bus
 (
 	.clk(clk_sys),
-	.own(1'b1),
+	.own(!ddr_hold),
 	.m_addr(fb_addr),
 	.m_burst(fb_burst),
 	.m_rd(fb_rd),
@@ -338,7 +359,7 @@ mc_bus4 mc_bus
 	.a_idle(acc_idle),
 	.a_grant(acc_grant),
 	.a_ready(acc_ready),
-	.busy(DDRAM_BUSY),
+	.busy(ddr_busy),
 	.ready(DDRAM_DOUT_READY),
 	.addr(bus_addr),
 	.burst(bus_burst),
@@ -350,7 +371,7 @@ mc_bus4 mc_bus
 
 assign DDRAM_ADDR     = bus_addr;
 assign DDRAM_BURSTCNT = bus_burst;
-assign DDRAM_RD       = bus_rd;
+assign DDRAM_RD       = bus_rd & ~ddr_hold;
 assign DDRAM_WE       = bus_we;
 assign DDRAM_BE       = 8'hFF;
 assign DDRAM_DIN      = bus_din;
@@ -472,7 +493,7 @@ mc_out mc_out
 	.ddr_addr(fb_addr),
 	.ddr_burst(fb_burst),
 	.ddr_rd(fb_rd),
-	.ddr_busy(DDRAM_BUSY),
+	.ddr_busy(ddr_busy),
 	.ddr_dout(DDRAM_DOUT),
 	.ddr_dout_ready(fb_ready),
 	.ddr_idle(fb_idle),

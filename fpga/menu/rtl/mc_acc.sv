@@ -425,6 +425,7 @@ reg [31:0] l_since = 0, l_starve = 0, l_mwait = 0;
 reg  [7:0] l_slot = 0;
 reg        err = 0, dead = 0, p_err = 0;
 reg [19:0] wd = 0;
+reg [22:0] dz = 0;                      // time spent out of the way (S_DEAD)
 // engine reset after a new session: 1024 clocks, so that the FIFOs of
 // mc_parse are empty (they drain one word a clock while reset is high; the
 // command FIFO holds 512 words, and with 32 clocks up to ~480 old commands
@@ -685,6 +686,20 @@ always @(posedge clk) begin
 		S_DEAD: begin
 				e_reset <= 1;
 				f_req   <= 0;
+				// back after 84 ms once every read has come back (they were
+				// only late): no longer off for good after a core reset (see
+				// mmc_core.sv). A read that never comes keeps it here, as before.
+				// The mailbox is read anew, as at the start; a new session
+				// resets the engine (S_DRAIN).
+				if (!&dz) dz <= dz + 1'd1;
+				else if (!tq_n && q_done && !b_out_s2) begin
+					dz     <= 0;
+					dead   <= 0;
+					live   <= 0;
+					stop   <= 0;
+					primed <= 0;
+					state  <= S_IDLE;
+				end
 			end
 	endcase
 end

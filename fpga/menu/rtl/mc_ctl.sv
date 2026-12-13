@@ -46,7 +46,7 @@
 //   23  status[63:32]
 //   24-27  bus counters for diagnosis (dbg, from mmc_core.sv): 24 cycles
 //       mc_zc wanted the bus, 25 mc_zc transfers, 26 cycles mc_acc wanted
-//       the bus, 27 [23:0] mc_acc transfers [31] FB (on)
+//       the bus, 27 [23:0] mc_acc transfers [30:24] core resets [31] FB (on)
 //   28-31  0
 module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 (
