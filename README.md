@@ -23,7 +23,7 @@ What it plays, the controls and Jellyfin are the same as in [MiSTer MediaCenter]
 
 ## How it works
 
-- **The core** (`MMC_Core_<date>.rbf`) is the MiSTer framework plus MMC's FPGA parts: the YUV→RGB conversion, the 15 kHz output at 13.5 MHz like a DVD player, the H.264 accelerator, and a small control block in memory through which it talks to the player. The HDMI scaler is left out, so the FPGA is 86% full instead of 94%.
+- **The core** (`MMC_Core_<date>.rbf`) is the MiSTer framework plus MMC's FPGA parts: the YUV→RGB conversion, the 15 kHz output at 13.5 MHz like a DVD player, the H.264 accelerator (present, but it does not work yet with the official Main: see [Video formats and the hardware](#video-formats-and-the-hardware)), and a small control block in memory through which it talks to the player. The HDMI scaler is left out, so the FPGA is 86% full instead of 94%.
 - **The player** (`MMC_Core/mediacenter_core`) is MMC's player on the ARM. It drives the core directly through that control block, without a modified Main.
 - **The helper** (`MMC_Core/mmc_core_helper.sh`) runs from boot. It starts the player when MMC_Core loads and stops it when you load another core.
 
@@ -89,14 +89,13 @@ The same as MiSTer MediaCenter: A open / play-pause, B back, X exit, Y subtitles
 
 ### Video formats and the hardware
 
-The FPGA accelerates **progressive 8-bit H.264** only (up to 1080p). Everything else is decoded by the DE10-Nano's ARM, two Cortex-A9 cores at 800 MHz:
+MMC_Core plays video with the DE10-Nano's ARM, two Cortex-A9 cores at 800 MHz. That is plenty for the size a CRT shows:
 
-- **HEVC (H.265):** plays at DVD size; 720p may stutter; 1080p is far too heavy to watch.
-- **10-bit video** (H.264 "Hi10P", HEVC Main 10): decoded by the ARM too, with the same limits.
-- **1080i** (interlaced HD H.264, often TV recordings in `.ts`) and **HD MPEG-2**: decoded by the ARM, they may stutter.
-- A hardware HEVC or 10-bit decoder does not fit in the FPGA next to the H.264 accelerator: the chip is nearly full.
+- **Up to DVD size** (720x480, 720x576, 1024x576): plays smoothly, in H.264, MPEG-2, MPEG-4/DivX and HEVC (H.265), 10-bit included.
+- **Above DVD size** (720p, 1080p, 1080i), in any format: too heavy for the ARM, it stutters, and HEVC above DVD size is unwatchable. A CRT, and HDMI with the same SD signal, could not show the extra detail anyway.
+- A hardware decoder for these formats does not fit in the FPGA: the chip is nearly full.
 
-**For these files, use Jellyfin.** Put them in a Jellyfin library on a PC: MMC asks the server to convert them while you watch into 8-bit H.264, which the FPGA plays smoothly (files it already plays well are sent as they are). The PC does the heavy work; hardware encoding in Jellyfin (Dashboard → Playback → Transcoding) keeps it light. Or convert the files once to 8-bit H.264 on a computer: 720p or even 576p is plenty for a CRT.
+**For HD files, use Jellyfin.** Put them in a Jellyfin library on a PC: MMC asks the server to bring anything above DVD size down to DVD size while you watch (854x480, or 1024x576 for 25 fps material), along with any format it cannot read, so it plays smoothly. Files it already plays well are sent as they are. The PC does the heavy work; hardware encoding in Jellyfin (Dashboard → Playback → Transcoding) keeps it light. Or convert the files once on a computer to H.264 at DVD size.
 
 ## Reporting a problem
 

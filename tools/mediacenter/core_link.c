@@ -35,18 +35,6 @@ static int cl_on, cl_fields, cl_aw, cl_ah, cl_fit;
 static int cl_adj[4], cl_mode, cl_flt, cl_pal;
 static int cl_def_w = 1280, cl_def_h = 720;
 
-// Bus counters of MMC_Core (control block words 24-27, for diagnosis): how
-// long mc_zc and mc_acc wanted the DDR bus and how many transfers they made.
-// A core without them leaves other values there.
-static void cl_bus_diag(const char *when)
-{
-	if (!cl_w) return;
-	printf("mediacenter: diag bus (%s): zero-copy wanted %u cycles, %u transfers; accelerator wanted %u cycles, %u transfers; core resets %u; FB %u\n",
-		when, cl_w[24], cl_w[25], cl_w[26], cl_w[27] & 0xFFFFFFu, (cl_w[27] >> 24) & 0x7Fu, cl_w[27] >> 31);
-	printf("mediacenter: diag bus (%s): longest wait for memory words: zero-copy %.2f ms, accelerator %.2f ms, output %.2f ms, control %.2f ms\n",
-		when, cl_w[28] / 108000.0, cl_w[29] / 108000.0, cl_w[30] / 108000.0, cl_w[31] / 108000.0);
-}
-
 #define CL_FMT_565  0x04
 #define CL_FMT_8888 0x06
 #define CL_FMT_RxB  0x10

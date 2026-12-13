@@ -80,7 +80,7 @@ localparam S_WAIT   = 0,  // waiting to look at the mailbox
            S_TABLE  = 4,  // reading the page table
            S_ROWS   = 5,  // making the lines
            S_ANSWER = 6,  // writing the answer
-           S_DEAD   = 7,  // the memory never answered: out of the way for a while
+           S_DEAD   = 7,  // the memory never answered: stay out of the way
            S_MAP    = 8;  // resample: the source pixel of each output pixel
 
 reg  [3:0] state = S_WAIT;
@@ -429,8 +429,7 @@ wire wr_ready = wr_on && !wr_beats && wr_left;
 assign want = (rd_ready || wr_ready) && !ddr_rd && !ddr_we;
 assign idle = !ddr_rd && !ddr_we && !pend && !wr_beats;
 
-reg [23:0] wd = 0;  // watchdog: words that never arrive (155 ms; 10 ms was too short on MMC_Core)
-reg [22:0] dz = 0;  // time spent out of the way (S_DEAD)
+reg [19:0] wd = 0;  // watchdog: words that never arrive
 // words to the end of rd_off's page, a clock late: a page read waits for the
 // table look-up (lk 0, 1, 3, 2) after every change of rd_off, so it is current
 reg [11:0] pg_end;
@@ -746,17 +745,7 @@ always @(posedge clk) begin
 				end
 			end
 
-		S_DEAD: begin
-				// back after 78 ms: a lost word no longer turns the block off
-				// for good. last_seq is kept, so a picture asked for meanwhile
-				// is still made (primed again, it was taken as old: no answer).
-				dz <= dz + 1'd1;
-				if (&dz) begin
-					poll   <= 0;
-					rd_go  <= 0;
-					state  <= S_WAIT;
-				end
-			end
+		S_DEAD: ;
 	endcase
 end
 

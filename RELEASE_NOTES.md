@@ -4,8 +4,8 @@
 
 - **HEVC (H.265) files play** instead of giving sound only: smoothly at DVD size. 1080p HEVC is too heavy for the DE10-Nano's ARM: play it through Jellyfin.
 - **10-bit video** (H.264 Hi10P, HEVC Main 10) goes to the screen through the FPGA's colour conversion instead of the ARM's.
-- **Jellyfin converts more:** HD video the FPGA does not accelerate (1080i, HD MPEG-2, VC-1, DivX above DVD size) is now converted by the server to progressive H.264, like HEVC and 10-bit, instead of stuttering on the ARM.
-- **README → Limits** explains which formats the hardware plays and when to use Jellyfin.
+- **Jellyfin brings HD down to DVD size:** anything above DVD size (720p, 1080p, 1080i, in any format) is converted by the server while you watch, to H.264 at 854x480 (1024x576 for 25 fps material), so it plays smoothly; a CRT shows no more than that anyway. Before, Jellyfin sent 1080p, which stuttered.
+- **README → Limits** explains which formats the hardware plays and when to use Jellyfin. HD files played straight from the SD card or a USB drive are decoded by the ARM and stutter: play them through Jellyfin.
 
 **Updating from 1.0:** Update All does it; or replace `MMC_Core/mediacenter_core` with the one in the zip. No need to run the setup script again.
 

@@ -7,9 +7,9 @@
 // (the original file, so the FPGA accelerator, the CRT output, the audio
 // screen, subtitles and audio tracks work as for a file on the SD card).
 // Only what the player cannot read or cannot play smoothly (HEVC, AV1, VP9,
-// 10-bit H.264, above 1920x1080, above DVD size anything but progressive
-// H.264: 1080i, HD MPEG-2, VC-1..., TrueHD sound...) is converted by the
-// server to H.264 + AC3 (HLS, so seeking works there too).
+// 10-bit H.264, anything above DVD size, TrueHD sound...) is converted by
+// the server to H.264 + AC3 at most DVD size (HLS, so seeking works there
+// too).
 //
 // The server: MC_JELLYFIN=http://192.168.0.10:8096 in mediacenter.ini, or
 // found on the network (Jellyfin answers a UDP broadcast on port 7359).
@@ -906,17 +906,15 @@ static int jf_direct_ok(jv *src, int audio_item, char *why, size_t wlen)
 			int w = (int)jv_num(s, "Width", 0), h = (int)jv_num(s, "Height", 0), depth = (int)jv_num(s, "BitDepth", 8);
 			const char *prof = jv_str(s, "Profile");
 			if (!jf_in(codec, jf_video_ok)) { snprintf(why, wlen, "video %s", codec); video_bad = 1; }
-			else if (w > 1920 || h > 1088) { snprintf(why, wlen, "video %dx%d", w, h); video_bad = 1; }
-			else if (depth > 8 || strstr(prof, "10")) { snprintf(why, wlen, "video %s %d bit", codec, depth > 8 ? depth : 10); video_bad = 1; }
-			// Above DVD size only progressive 8-bit 4:2:0 H.264 goes to the
-			// FPGA accelerator; the rest (1080i, HD MPEG-2, VC-1, DivX...)
-			// would be decoded by the ARM and stutter. The server converts
-			// it (and deinterlaces it) to progressive H.264.
-			else if (h > 576 && (strcmp(codec, "h264") || jv_num(s, "IsInterlaced", 0) || strstr(prof, "4:2:2") || strstr(prof, "4:4:4")))
+			// Above DVD size, whatever the codec: on MMC_Core the ARM decodes
+			// every video, and a CRT shows no more than DVD size anyway. The
+			// server brings it down to DVD size (and deinterlaces it).
+			else if (w > 1024 || h > 576)
 			{
-				snprintf(why, wlen, "video %s %dx%d%s", codec, w, h, jv_num(s, "IsInterlaced", 0) ? "i" : "");
+				snprintf(why, wlen, "video %s %dx%d%s, above DVD size", codec, w, h, jv_num(s, "IsInterlaced", 0) ? "i" : "");
 				video_bad = 1;
 			}
+			else if (depth > 8 || strstr(prof, "10")) { snprintf(why, wlen, "video %s %d bit", codec, depth > 8 ? depth : 10); video_bad = 1; }
 			if (video_bad) return 0;
 		}
 		else if (!strcmp(type, "Audio") && !jv_num(s, "IsExternal", 0))
@@ -997,6 +995,9 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 	unsigned r32 = (unsigned)rand() ^ (unsigned)time(NULL);
 	snprintf(session, sizeof(session), "%08x%s", r32, jf_devid + 8);
 
+	// converted video: at most DVD size, PAL for 25 and 50 fps (see below)
+	int pal = (fps > 24.5 && fps < 25.5) || (fps > 49 && fps < 51);
+	int mw = pal ? 1024 : 854, mh = pal ? 576 : 480, rate = pal ? 3500000 : 3000000;
 	char url[1024];
 	if (audio)
 	{
@@ -1007,23 +1008,23 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 	else if (direct) snprintf(url, sizeof(url), "%s/Videos/%s/stream?static=true&MediaSourceId=%s", jf_server, it->id, src_id);
 	else
 	{
-		// HLS from the server: H.264 8 bit, AC3 5.1. The accelerator's time
-		// grows with the size of each picture: at 12 Mbit/s (about 49 KB a
-		// picture) it needed 35-43 ms, more than 33 ms at 30 fps. So 1080p
-		// at 8 Mbit/s for 24/25 fps; 720p at 6 Mbit/s above 25 fps, and
-		// above 30 fps the server is asked to bring it down to 30.
-		int hd = fps > 0 && fps <= 25.5;
+		// HLS from the server: H.264 8 bit, AC3 5.1, at most DVD size: the
+		// ARM decodes it with time to spare, and the CRT (HDMI too, the same
+		// SD signal) shows no more. 576 lines for 25 and 50 fps (PAL), 480
+		// for the rest (NTSC), as the player picks the CRT standard; the
+		// server keeps the aspect (16:9 854x480 or 1024x576, 4:3 640x480
+		// or 768x576). Above 30 fps it is brought down to 30.
 		char fr[24] = "";
 		if (fps > 30.5) snprintf(fr, sizeof(fr), "&MaxFramerate=30");
 		snprintf(url, sizeof(url), "%s/Videos/%s/master.m3u8?MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s"
 			"&VideoCodec=h264&AudioCodec=ac3&MaxWidth=%d&MaxHeight=%d&MaxVideoBitDepth=8&VideoBitrate=%d%s"
 			"&AudioBitrate=448000&MaxAudioChannels=6&TranscodingMaxAudioChannels=6&SegmentContainer=ts&BreakOnNonKeyFrames=false",
-			jf_server, it->id, src_id, jf_devid, session, hd ? 1920 : 1280, hd ? 1080 : 720, hd ? 8000000 : 6000000, fr);
+			jf_server, it->id, src_id, jf_devid, session, mw, mh, rate, fr);
 	}
 	if (direct) printf("mediacenter: Jellyfin: %s, original file\n", name);
 	else if (audio) printf("mediacenter: Jellyfin: %s, converted by the server (%s)\n", name, why);
-	else printf("mediacenter: Jellyfin: %s, converted by the server (%s, %.3f fps -> %s)\n", name, why, fps,
-		fps > 0 && fps <= 25.5 ? "1080p 8 Mbit/s" : fps > 30.5 ? "720p 30 fps 6 Mbit/s" : "720p 6 Mbit/s");
+	else printf("mediacenter: Jellyfin: %s, converted by the server (%s, %.3f fps -> %dx%d at most%s, %.1f Mbit/s)\n", name, why, fps,
+		mw, mh, fps > 30.5 ? ", 30 fps" : "", rate / 1e6);
 
 	double start = 0;
 	if (ask && !audio && resume_ticks > 10000000.0 * 30)

@@ -44,11 +44,7 @@
 //   21  polls done (a counter)
 //   22  Home menu values: status[31:0]
 //   23  status[63:32]
-//   24-27  bus counters for diagnosis (dbg, from mmc_core.sv): 24 cycles
-//       mc_zc wanted the bus, 25 mc_zc transfers, 26 cycles mc_acc wanted
-//       the bus, 27 [23:0] mc_acc transfers [30:24] core resets [31] FB (on)
-//   28-31  longest wait for words, 108 MHz clocks (dbg): 28 mc_zc, 29 mc_acc,
-//       30 mc_out, 31 mc_ctl
+//   24-31  0
 module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 (
 	input             clk,
@@ -71,7 +67,6 @@ module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 	input       [3:0] mode,
 	input             osd,
 	input      [63:0] status,
-	input     [255:0] dbg,      // words 24-31
 
 	// to the Main (Home menu values)
 	output reg [63:0] st_in = 0,
@@ -123,10 +118,6 @@ always @(*) begin
 		1: begin lo = joy; hi = {21'd0, ps2_key}; end
 		2: begin lo = {27'd0, osd, mode}; hi = polls; end
 		3: begin lo = status[31:0]; hi = status[63:32]; end
-		4: begin lo = dbg[31:0];    hi = dbg[63:32];    end
-		5: begin lo = dbg[95:64];   hi = dbg[127:96];   end
-		6: begin lo = dbg[159:128]; hi = dbg[191:160]; end
-		7: begin lo = dbg[223:192]; hi = dbg[255:224]; end
 		default: ;
 	endcase
 end
@@ -192,7 +183,7 @@ always @(posedge clk) begin
 
 		S_WR: if(grant && !ddr_rd && !ddr_we) begin
 				ddr_addr  <= BASE[31:3] + 29'd8; // word 16
-				ddr_burst <= 8'd8;               // words 16-31
+				ddr_burst <= 8'd4;               // words 16-23
 				ddr_we    <= 1;
 				tx        <= 0;
 				state     <= S_SEND;
@@ -200,7 +191,7 @@ always @(posedge clk) begin
 
 		S_SEND: if(ddr_we && !ddr_busy) begin
 				tx <= tx + 1'd1;
-				if(tx == 7) begin
+				if(tx == 3) begin
 					ddr_we <= 0;
 					state  <= S_WAIT;
 				end

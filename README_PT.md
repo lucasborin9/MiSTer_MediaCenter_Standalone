@@ -23,7 +23,7 @@ O que ele toca, os controles e o Jellyfin são os mesmos do [MiSTer MediaCenter]
 
 ## Como funciona
 
-- **O core** (`MMC_Core_<data>.rbf`) é o framework do MiSTer mais as partes FPGA do MMC: a conversão YUV→RGB, a saída 15 kHz a 13,5 MHz como um DVD player, o acelerador H.264 e um pequeno bloco de controle na memória, por onde ele conversa com o player. O escalador HDMI ficou de fora, então o FPGA está 86% cheio em vez de 94%.
+- **O core** (`MMC_Core_<data>.rbf`) é o framework do MiSTer mais as partes FPGA do MMC: a conversão YUV→RGB, a saída 15 kHz a 13,5 MHz como um DVD player, o acelerador H.264 (presente, mas ainda não funciona com o Main oficial: veja [Formatos de vídeo e o hardware](#formatos-de-vídeo-e-o-hardware)) e um pequeno bloco de controle na memória, por onde ele conversa com o player. O escalador HDMI ficou de fora, então o FPGA está 86% cheio em vez de 94%.
 - **O player** (`MMC_Core/mediacenter_core`) é o player do MMC no ARM. Ele controla o core direto por esse bloco de controle, sem um Main modificado.
 - **O helper** (`MMC_Core/mmc_core_helper.sh`) roda desde o boot. Ele abre o player quando o MMC_Core carrega e o fecha quando você carrega outro core.
 
@@ -89,14 +89,13 @@ Os mesmos do MiSTer MediaCenter: A abrir / play-pause, B voltar, X sair, Y legen
 
 ### Formatos de vídeo e o hardware
 
-O FPGA acelera só **H.264 progressivo de 8 bits** (até 1080p). O resto é decodificado pelo ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz:
+O MMC_Core toca vídeo com o ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz. Isso basta para o tamanho que uma CRT mostra:
 
-- **HEVC (H.265):** toca em tamanho de DVD; 720p pode engasgar; 1080p é pesado demais para assistir.
-- **Vídeo de 10 bits** (H.264 "Hi10P", HEVC Main 10): também decodificado pelo ARM, com os mesmos limites.
-- **1080i** (H.264 HD entrelaçado, muitas vezes gravações de TV em `.ts`) e **MPEG-2 HD**: decodificados pelo ARM, podem engasgar.
-- Um decodificador de HEVC ou de 10 bits em hardware não cabe no FPGA junto com o acelerador H.264: o chip está quase cheio.
+- **Até o tamanho de DVD** (720x480, 720x576, 1024x576): toca com fluidez, em H.264, MPEG-2, MPEG-4/DivX e HEVC (H.265), inclusive 10 bits.
+- **Acima do tamanho de DVD** (720p, 1080p, 1080i), em qualquer formato: pesado demais para o ARM, engasga, e HEVC acima do tamanho de DVD é impossível de assistir. Uma CRT, e o HDMI com o mesmo sinal SD, não mostrariam o detalhe a mais de qualquer forma.
+- Um decodificador em hardware para esses formatos não cabe no FPGA: o chip está quase cheio.
 
-**Para esses arquivos, use o Jellyfin.** Coloque-os numa biblioteca do Jellyfin num PC: o MMC pede ao servidor que os converta enquanto você assiste para H.264 de 8 bits, que o FPGA toca com fluidez (os arquivos que ele já toca bem são enviados como estão). O PC faz o trabalho pesado; a codificação por hardware do Jellyfin (Painel → Reprodução → Transcodificação) deixa isso leve. Ou converta os arquivos uma vez para H.264 de 8 bits num computador: 720p ou até 576p é mais que suficiente para uma CRT.
+**Para arquivos HD, use o Jellyfin.** Coloque-os numa biblioteca do Jellyfin num PC: o MMC pede ao servidor que reduza ao tamanho de DVD, enquanto você assiste, tudo o que passa disso (854x480, ou 1024x576 para material a 25 fps), além dos formatos que ele não lê, e assim toca com fluidez. Os arquivos que ele já toca bem são enviados como estão. O PC faz o trabalho pesado; a codificação por hardware do Jellyfin (Painel → Reprodução → Transcodificação) deixa isso leve. Ou converta os arquivos uma vez num computador para H.264 em tamanho de DVD.
 
 ## Relatar um problema
 
