@@ -468,8 +468,148 @@ static void sub_open(const char *path, char *keep);
 static void sub_packet(const AVPacket *pkt);
 static void sub_free(void);
 
+// ---------------------------------------------------------------------------
+// The reading thread, for a stream over the network (http, https: Jellyfin).
+// The main loop reads the packets (decode_step) and also shows the pictures:
+// with Jellyfin's converted video (HLS) each new segment was a request it
+// waited for, 200-300 ms every 6 s, and the pictures due meanwhile were
+// dropped. Here a thread reads ahead (up to RD_MAX packets or RD_BYTES) into
+// a queue, so a slow answer of the network or the server does not reach the
+// screen. Files, discs and the SVCD reader are read as before.
+#define RD_MAX   512
+#define RD_LIMIT 400
+#define RD_BYTES (8 << 20)
+static struct
+{
+	pthread_t thread;
+	pthread_mutex_t lock;
+	pthread_cond_t cond;
+	int inited, on, stop, eof;
+	AVPacket *q[RD_MAX];
+	int head, count;
+	size_t bytes;
+	int slow;          // reads over 100 ms in the thread (the 10 s diagnostic)
+	double worst;
+} rd;
+static int rd_block = 1;   // decode_step waits for a packet (0: in fill, returns at once)
+static int rd_starved;     // fill: the queue was empty
+
+static int rd_is_net(const char *path)
+{
+	return !strncmp(path, "http://", 7) || !strncmp(path, "https://", 8);
+}
+
+// FFmpeg's interrupt callback: a read under way stops when the thread is told to.
+static int rd_interrupt(void *opaque)
+{
+	(void)opaque;
+	return rd.stop;
+}
+
+static void *rd_thread(void *arg)
+{
+	(void)arg;
+	for (;;)
+	{
+		pthread_mutex_lock(&rd.lock);
+		while (!rd.stop && (rd.count >= RD_LIMIT || rd.bytes >= RD_BYTES)) pthread_cond_wait(&rd.cond, &rd.lock);
+		int stop = rd.stop;
+		pthread_mutex_unlock(&rd.lock);
+		if (stop) break;
+
+		AVPacket *p = av_packet_alloc();
+		if (!p)
+		{
+			pthread_mutex_lock(&rd.lock);
+			rd.eof = 1;
+			pthread_cond_broadcast(&rd.cond);
+			pthread_mutex_unlock(&rd.lock);
+			break;
+		}
+		double t0 = now_seconds();
+		int r = av_read_frame(mc.fmt, p);
+		double d = now_seconds() - t0;
+		pthread_mutex_lock(&rd.lock);
+		if (d > 0.1) rd.slow++;
+		if (d > rd.worst) rd.worst = d;
+		if (r < 0)
+		{
+			if (!rd.stop) rd.eof = 1;
+			pthread_cond_broadcast(&rd.cond);
+			pthread_mutex_unlock(&rd.lock);
+			av_packet_free(&p);
+			break;
+		}
+		rd.q[(rd.head + rd.count) % RD_MAX] = p;
+		rd.count++;
+		rd.bytes += p->size;
+		pthread_cond_broadcast(&rd.cond);
+		pthread_mutex_unlock(&rd.lock);
+	}
+	return NULL;
+}
+
+static void rd_start(void)
+{
+	if (!rd.inited)
+	{
+		pthread_mutex_init(&rd.lock, NULL);
+		pthread_cond_init(&rd.cond, NULL);
+		rd.inited = 1;
+	}
+	rd.stop = rd.eof = 0;
+	rd.head = rd.count = 0;
+	rd.bytes = 0;
+	if (!pthread_create(&rd.thread, NULL, rd_thread, NULL)) rd.on = 1;
+	else printf("mediacenter: reading thread not started, the main loop reads\n");
+}
+
+// Stops the thread (a read under way is interrupted) and empties the queue.
+static void rd_end(void)
+{
+	if (!rd.on) return;
+	pthread_mutex_lock(&rd.lock);
+	rd.stop = 1;
+	pthread_cond_broadcast(&rd.cond);
+	pthread_mutex_unlock(&rd.lock);
+	pthread_join(rd.thread, NULL);
+	rd.on = 0;
+	while (rd.count)
+	{
+		av_packet_free(&rd.q[rd.head]);
+		rd.head = (rd.head + 1) % RD_MAX;
+		rd.count--;
+	}
+	rd.bytes = 0;
+	rd.stop = rd.eof = 0;
+}
+
+// The next packet into pkt: 0, AVERROR_EOF at the end, 1 when the queue is
+// empty and rd_block is 0 (the main loop goes on and comes back).
+static int rd_get(AVPacket *pkt)
+{
+	pthread_mutex_lock(&rd.lock);
+	while (!rd.count && !rd.eof && rd_block && rd.on) pthread_cond_wait(&rd.cond, &rd.lock);
+	int r;
+	if (rd.count)
+	{
+		AVPacket *p = rd.q[rd.head];
+		rd.head = (rd.head + 1) % RD_MAX;
+		rd.count--;
+		rd.bytes -= p->size;
+		av_packet_move_ref(pkt, p);
+		av_packet_free(&p);
+		pthread_cond_broadcast(&rd.cond);
+		r = 0;
+	}
+	else r = (rd.eof || !rd.on) ? AVERROR_EOF : 1;
+	pthread_mutex_unlock(&rd.lock);
+	return r;
+}
+
 static void media_close(void)
 {
+	rd_end();
 	sub_free();
 	if (yuv_last) av_frame_unref(yuv_last);
 	vq_clear();
@@ -501,6 +641,12 @@ static int media_open(const char *path)
 	{
 		mc.fmt = avformat_alloc_context();
 		if (mc.fmt) mc.fmt->pb = media_io;
+	}
+	else if (rd_is_net(path))
+	{
+		// the reading thread can stop a read under way (rd_end)
+		mc.fmt = avformat_alloc_context();
+		if (mc.fmt) mc.fmt->interrupt_callback.callback = rd_interrupt;
 	}
 	AVDictionary *opts = NULL;
 	if (media_opts) av_dict_copy(&opts, media_opts, 0);
@@ -601,6 +747,7 @@ static int media_open(const char *path)
 	{
 		printf("mediacenter: %s, audio %s, %.0f s\n", path, avcodec_get_name(mc.adec->codec_id), mc.duration);
 	}
+	if (rd_is_net(path) && !media_io) rd_start();
 	return 0;
 }
 
@@ -892,12 +1039,14 @@ static void dec_diag_add(double t0, double t1, int skipping, int size)
 		if (rate > dd.rate_max) dd.rate_max = rate;
 		printf("mediacenter: diag decoder %.0f s: %d pictures decoded, average %.1f ms, worst %.1f ms, %d over %.1f ms, "
 			"%d skipped to catch up; shown %d, dropped late %d; peaks over %.1f ms %d, longest run over %.1f ms %d; "
-			"bitrate video %.2f Mbit/s; stream reads over 100 ms %d (worst %.0f ms)\n",
+			"bitrate video %.2f Mbit/s; stream reads over 100 ms %d (worst %.0f ms), in the reading thread %d (worst %.0f ms)\n",
 			mc.clock, dd.w_n, dd.w_n ? 1000 * dd.w_sum / dd.w_n : 0, 1000 * dd.w_max, dd.w_over, 1000 * dd.budget,
 			dd.w_skipped, frames_shown - dd.w_shown, frames_dropped - dd.w_dropped,
-			2000 * dd.budget, dd.w_peaks, 1000 * dd.budget, dd.w_run_max, rate / 1e6, rd_slow, 1000 * rd_worst);
+			2000 * dd.budget, dd.w_peaks, 1000 * dd.budget, dd.w_run_max, rate / 1e6, rd_slow, 1000 * rd_worst, rd.slow, 1000 * rd.worst);
 		rd_slow = 0;
 		rd_worst = 0;
+		rd.slow = 0;
+		rd.worst = 0;
 		dd.w_bytes = 0;
 		dd.w_pkts = 0;
 		dd.w_peaks = dd.w_run_max = 0;
@@ -1132,10 +1281,16 @@ static int decode_step(void)
 	}
 
 	double rd_t0 = now_seconds();
-	int r = av_read_frame(mc.fmt, mc.pkt);
+	int r = rd.on ? rd_get(mc.pkt) : av_read_frame(mc.fmt, mc.pkt);
 	double rd_d = now_seconds() - rd_t0;
 	if (rd_d > 0.1) rd_slow++;
 	if (rd_d > rd_worst) rd_worst = rd_d;
+	if (r == 1)
+	{
+		// the reading thread has nothing yet: the main loop goes on
+		rd_starved = 1;
+		return 1;
+	}
 	if (r < 0)
 	{
 		mc.eof = 1;
@@ -1196,12 +1351,16 @@ static int need_more(void)
 static void fill(void)
 {
 	// bounded so the controls stay responsive on a very slow stream
+	// (from the reading thread: only what has arrived, without waiting)
+	rd_block = 0;
+	rd_starved = 0;
 	for (int i = 0; i < 200 && need_more(); i++)
 	{
-		if (!decode_step()) break;
+		if (!decode_step() || rd_starved) break;
 		// a slow video picture must not leave the sound output empty
 		feed_audio_output();
 	}
+	rd_block = 1;
 }
 
 // Called after a picture is converted and before it is shown: the DVD player
@@ -2595,7 +2754,10 @@ static void media_seek(double t)
 	if (mc.duration > 0 && t > mc.duration - 0.5) t = mc.duration - 0.5;
 	if (t < 0) t = 0;
 	int64_t target = (int64_t)((t + mc.start) * AV_TIME_BASE);
+	int was_rd = rd.on;
+	rd_end();
 	avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD);
+	if (was_rd) rd_start();
 	if (vt.on) vt_stop_and_lock();
 	if (mc.vdec) avcodec_flush_buffers(mc.vdec);
 	if (mc.adec) avcodec_flush_buffers(mc.adec);
