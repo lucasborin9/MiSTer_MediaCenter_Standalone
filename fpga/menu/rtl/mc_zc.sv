@@ -429,7 +429,7 @@ wire wr_ready = wr_on && !wr_beats && wr_left;
 assign want = (rd_ready || wr_ready) && !ddr_rd && !ddr_we;
 assign idle = !ddr_rd && !ddr_we && !pend && !wr_beats;
 
-reg [19:0] wd = 0;  // watchdog: words that never arrive
+reg [23:0] wd = 0;  // watchdog: words that never arrive (155 ms; 10 ms was too short on MMC_Core)
 reg [22:0] dz = 0;  // time spent out of the way (S_DEAD)
 // words to the end of rd_off's page, a clock late: a page read waits for the
 // table look-up (lk 0, 1, 3, 2) after every change of rd_off, so it is current
@@ -747,13 +747,11 @@ always @(posedge clk) begin
 			end
 
 		S_DEAD: begin
-				// back after 78 ms, long enough for words that were only late
-				// (they went to no one, or to another master): a lost word
-				// (a core reset, see mmc_core.sv) no longer turns the block off
-				// for good. The mailbox is read anew, as at the start.
+				// back after 78 ms: a lost word no longer turns the block off
+				// for good. last_seq is kept, so a picture asked for meanwhile
+				// is still made (primed again, it was taken as old: no answer).
 				dz <= dz + 1'd1;
 				if (&dz) begin
-					primed <= 0;
 					poll   <= 0;
 					rd_go  <= 0;
 					state  <= S_WAIT;

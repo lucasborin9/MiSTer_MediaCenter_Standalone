@@ -47,7 +47,7 @@
 //   24-27  bus counters for diagnosis (dbg, from mmc_core.sv): 24 cycles
 //       mc_zc wanted the bus, 25 mc_zc transfers, 26 cycles mc_acc wanted
 //       the bus, 27 [23:0] mc_acc transfers [30:24] core resets [31] FB (on)
-//   28-31  words asked minus words received (dbg): 28 mc_zc, 29 mc_acc,
+//   28-31  longest wait for words, 108 MHz clocks (dbg): 28 mc_zc, 29 mc_acc,
 //       30 mc_out, 31 mc_ctl
 module mc_ctl #(parameter [31:0] BASE = 32'h23D00000, parameter POLL = 16)
 (

@@ -238,7 +238,21 @@ always @(posedge clk_sys)
 		2: lost_z <= lost_z + lost_d;
 		3: lost_a <= lost_a + lost_d;
 	endcase
-wire [255:0] ctl_dbg = {lost_c, lost_m, lost_a, lost_z,
+// Those stayed 0 (every word comes, to the right master), so words 28-31
+// give instead the longest wait for words (clocks of 108 MHz): a stretch
+// with words asked for, not all received, and none arriving.
+wire [31:0] lost_who = bus_who == 0 ? lost_m : bus_who == 1 ? lost_c : bus_who == 2 ? lost_z : lost_a;
+reg  [31:0] wait_cur = 0, wait_m = 0, wait_c = 0, wait_z = 0, wait_a = 0;
+always @(posedge clk_sys) begin
+	wait_cur <= (lost_who != 0 && !DDRAM_DOUT_READY) ? wait_cur + 1'd1 : 32'd0;
+	case (bus_who)
+		0: if (wait_cur > wait_m) wait_m <= wait_cur;
+		1: if (wait_cur > wait_c) wait_c <= wait_cur;
+		2: if (wait_cur > wait_z) wait_z <= wait_cur;
+		3: if (wait_cur > wait_a) wait_a <= wait_cur;
+	endcase
+end
+wire [255:0] ctl_dbg = {wait_c, wait_m, wait_a, wait_z,
                         FB, rst_seen, dbg_axfer, dbg_awant, dbg_zxfer, dbg_zwant};
 
 mc_ctl mc_ctl
