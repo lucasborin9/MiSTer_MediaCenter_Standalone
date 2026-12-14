@@ -853,32 +853,134 @@ static void lt_clock_text(char *dst, size_t len, double t)
 	strftime(dst, len, "%H:%M", &tm);
 }
 
-// Text cut to the glyphs that fit in w pixels.
-static void lt_text_in(int x, int y, int w, int sx, int sy, int bold, const char *s, uint32_t color)
+static void lt_date_text(char *dst, size_t len, double t)
 {
-	int max = w / (GLYPH_W * sx);
-	if (max < 1) return;
-	char line[256];
-	fit_text(line, sizeof(line), s, max);
-	fb_text_xy(x, y, sx, sy, bold, line, color);
+	time_t tt = (time_t)t;
+	struct tm tm;
+	localtime_r(&tt, &tm);
+	strftime(dst, len, "%d/%m/%y", &tm);
 }
 
-// The cable guide: the time and the selected programme above, the channels
-// below with the next 90 minutes in half hours.
+// The screens are drawn with the font of the audio screen (Inter: thin and
+// proportional, more text in a row than the lists' glyphs), in a picture of
+// 640 x 480 or 576 like the audio screen (inside the CRT; two lines into one
+// at 240p and 288p) with audio_ui.c's drawing, then copied to the lists'
+// frame buffer.
+#define LT_CV_W 640
+static uint32_t *lt_cv;
+static int lt_cv_h;
+static uint32_t *lt_cv_save;
+static int lt_cv_save_w, lt_cv_save_h;
+
+// Lines of the picture from lines of a 480-line one.
+#define GY(v) ((v) * lt_cv_h / 480)
+
+static int lt_cv_begin(void)
+{
+	if (!lt_cv) lt_cv = (uint32_t *)malloc((size_t)LT_CV_W * 576 * 4);
+	if (!lt_cv) return 0;
+	menu_begin();
+	if (!fb_mem) { menu_end(); return 0; }
+	lt_cv_h = (fb_h == 480 || fb_h == 240) ? 480 : 576;
+	lt_cv_save = aui_buf;
+	lt_cv_save_w = aui_w;
+	lt_cv_save_h = aui.h;
+	aui_buf = lt_cv;
+	aui_w = LT_CV_W;
+	aui.h = lt_cv_h;
+	return 1;
+}
+
+static void lt_cv_end(void)
+{
+	aui_buf = lt_cv_save;
+	aui_w = lt_cv_save_w;
+	aui.h = lt_cv_save_h;
+	const int W = LT_CV_W, H = lt_cv_h;
+	// around the picture: its background
+	uint32_t bg = lt_cv[0];
+	for (int y = 0; y < fb_h; y++)
+	{
+		uint32_t *d = (uint32_t *)(fb_mem + (size_t)y * fb_stride);
+		for (int x = 0; x < fb_w; x++) d[x] = bg;
+	}
+	int w = fb_w < W ? fb_w : W, ox = fb_w > W ? (fb_w - W) / 2 : 0;
+	if (fb_h * 2 == H)
+	{
+		for (int y = 0; y < fb_h; y++)
+		{
+			uint32_t *d = (uint32_t *)(fb_mem + (size_t)y * fb_stride) + ox;
+			const uint32_t *a = lt_cv + (size_t)(2 * y) * W, *b = a + W;
+			for (int x = 0; x < w; x++) d[x] = ((a[x] >> 1) & 0x7F7F7F7Fu) + ((b[x] >> 1) & 0x7F7F7F7Fu) + (a[x] & b[x] & 0x01010101u);
+		}
+	}
+	else
+	{
+		int oy = fb_h > H ? (fb_h - H) / 2 : 0, h = fb_h < H ? fb_h : H;
+		for (int y = 0; y < h; y++)
+			memcpy(fb_mem + (size_t)(y + oy) * fb_stride + (size_t)ox * 4, lt_cv + (size_t)y * W, (size_t)w * 4);
+	}
+	menu_end();
+}
+
+// Text (UTF-8, or Latin-1 from the translations) in the font's codes; the
+// lists' arrows (0x10-0x13) on the font's own.
+static void lt_lat(char *dst, size_t len, const char *s)
+{
+	aui_latin1(dst, len, s ? s : "");
+	for (unsigned char *p = (unsigned char *)dst; *p; p++)
+		if (*p >= 0x10 && *p <= 0x13) *p = (unsigned char)(0x81 + (*p - 0x10));
+}
+
+static int lt_txt_w(const afont_t *f, const char *s)
+{
+	char t[320];
+	lt_lat(t, sizeof(t), s);
+	return a_text_w(f, t);
+}
+
+// Text with its baseline at y, cut to w pixels (with an ellipsis); returns
+// the x after it.
+static int lt_txt(const afont_t *f, int x, int y, int w, const char *s, uint32_t c)
+{
+	if (w <= 0) return x;
+	char t[320];
+	lt_lat(t, sizeof(t), s);
+	a_fit(f, t, w);
+	return a_text(f, x, y, t, c);
+}
+
+static void lt_txt_r(const afont_t *f, int x, int y, const char *s, uint32_t c)
+{
+	char t[320];
+	lt_lat(t, sizeof(t), s);
+	a_text(f, x - a_text_w(f, t), y, t, c);
+}
+
+static void lt_txt_c(const afont_t *f, int x, int y, int w, const char *s, uint32_t c)
+{
+	char t[320];
+	lt_lat(t, sizeof(t), s);
+	a_fit(f, t, w);
+	a_text(f, x - a_text_w(f, t) / 2, y, t, c);
+}
+
+// The cable guide: a thin header with the time, the selected programme
+// below it, then the channels with the next 90 minutes in half hours.
 static void lt_draw_guide(void)
 {
 	static lt_row rows[LT_ROWS_MAX];
-	menu_begin();
-	int sx = menu_sx(), sy = menu_sy(), gw = GLYPH_W * sx;
-	int ox = menu_ox(), mw = menu_w();
-	int x0 = ox + 8 * sx, x1 = ox + mw - 8 * sx;
-	fb_fill_rect(0, 0, fb_w, fb_h, LT_BG);
+	if (!lt_cv_begin()) return;
+	const int W = LT_CV_W, H = lt_cv_h, x0 = 16, x1 = W - 16;
+	a_rect(0, 0, W, H, LT_BG);
 
 	double now = time(NULL);
-	char clk[16], line[256];
+	char clk[16], day[16], line[320];
 	lt_clock_text(clk, sizeof(clk), now);
-	fb_text_xy(x0, 6 * sy, 2 * sx, 2 * sy, 1, "LIVE TV", LT_YELLOW);
-	fb_text_xy(x1 - text_w(clk, 2 * sx), 6 * sy, 2 * sx, 2 * sy, 1, clk, LT_WHITE);
+	lt_date_text(day, sizeof(day), now);
+	a_text(&afont_small, x0, GY(20), "LIVE TV", LT_YELLOW);
+	snprintf(line, sizeof(line), "%s   %s", day, clk);
+	lt_txt_r(&afont_small, x1, GY(20), line, LT_WHITE);
 
 	pthread_mutex_lock(&lt_lock);
 	int n = lt_view(rows, LT_ROWS_MAX);
@@ -892,57 +994,73 @@ static void lt_draw_guide(void)
 	if (sel >= 0) snprintf(lt_want, sizeof(lt_want), "%s", rows[sel].ch->src == LT_SP ? rows[sel].ch->id : "");
 
 	// the selected channel: now and next
-	fb_fill_rect(x0 - 4 * sx, 26 * sy, x1 - x0 + 8 * sx, 38 * sy, LT_BAND);
+	int by = GY(28), bh = GY(68);
+	a_round(x0 - 6, by, x1 - x0 + 12, bh, 6, LT_BAND);
 	if (sel >= 0)
 	{
 		lt_ch *ch = rows[sel].ch;
-		snprintf(line, sizeof(line), "%d  %s", rows[sel].num, ch->name);
-		lt_text_in(x0, 30 * sy, x1 - x0, sx, sy, 1, line, LT_YELLOW);
-		double st, d;
+		double st = 0, d = 0;
 		int i = lt_at(ch, now, &st, &d);
-		if (ch->kind == LT_PLUTO) snprintf(line, sizeof(line), "Pluto TV - %s", TR("In diretta"));
+		char when[48] = "", a[16], b[16];
+		if (ch->kind == LT_PLUTO) snprintf(when, sizeof(when), "%s", TR("In diretta"));
+		else if (i >= 0)
+		{
+			lt_clock_text(a, sizeof(a), st);
+			lt_clock_text(b, sizeof(b), st + d);
+			snprintf(when, sizeof(when), "%s - %s", a, b);
+		}
+		int ww = lt_txt_w(&afont_text, when);
+		snprintf(line, sizeof(line), "%d   %s", rows[sel].num, ch->name);
+		lt_txt(&afont_text, x0, by + GY(21), x1 - x0 - ww - 16, line, LT_YELLOW);
+		lt_txt_r(&afont_text, x1, by + GY(21), when, LT_WHITE);
+		if (ch->kind == LT_PLUTO) snprintf(line, sizeof(line), "Pluto TV");
 		else if (i >= 0) snprintf(line, sizeof(line), "%s", ch->items[i].title);
 		else snprintf(line, sizeof(line), "%s", ch->n ? "" : TR("In caricamento"));
-		lt_text_in(x0, 41 * sy, x1 - x0, sx, sy, 1, line, LT_WHITE);
+		lt_txt(&afont_text, x0, by + GY(42), x1 - x0, line, LT_WHITE);
 		if (i >= 0)
 		{
 			char left[48];
 			snprintf(left, sizeof(left), TR("%d min rimasti"), (int)((st + d - now) / 60) + 1);
-			int lw = text_w(left, sx);
-			fb_text_xy(x1 - lw, 52 * sy, sx, sy, 0, left, LT_GREY);
+			int lw = lt_txt_w(&afont_small, left);
+			lt_txt_r(&afont_small, x1, by + GY(60), left, LT_GREY);
 			int j = lt_after(ch, i);
 			if (j >= 0)
 			{
-				snprintf(line, sizeof(line), "%s %s", TR("Dopo:"), ch->items[j].title);
-				lt_text_in(x0, 52 * sy, x1 - x0 - lw - gw, sx, sy, 0, line, LT_GREY);
+				lt_clock_text(a, sizeof(a), st + d);
+				snprintf(line, sizeof(line), "%s %s  %s", TR("Dopo:"), a, ch->items[j].title);
+				lt_txt(&afont_small, x0, by + GY(60), x1 - x0 - lw - 16, line, LT_GREY);
 			}
 		}
 	}
 
 	// the half hours
-	int chw = 88 * sx, gx = x0 + chw, gwid = x1 - gx;
+	int chw = 150, gx = x0 + chw, gwid = x1 - gx;
 	double t0 = floor(now / 1800) * 1800, t1 = t0 + LT_SPAN;
+	int hy = GY(112);
 	for (int k = 0; k < 3; k++)
 	{
+		int tx = gx + k * gwid / 3;
 		lt_clock_text(clk, sizeof(clk), t0 + k * 1800);
-		fb_text_xy(gx + k * gwid / 3 + 2 * sx, 68 * sy, sx, sy, 1, clk, LT_GREY);
+		a_rect(tx, hy - GY(11), 1, GY(13), LT_GREY);
+		a_text(&afont_small, tx + 4, hy, clk, LT_GREY);
 	}
 
 	// the channels
-	int top = 80 * sy, row_h = 15 * sy;
-	int nrows = (fb_h - 26 * sy - top) / row_h;
+	int top = GY(118), row_h = GY(22);
+	int nrows = (H - GY(24) - top) / row_h;
 	if (nrows < 1) nrows = 1;
 	int first = sel - nrows / 2;
 	if (first > n - nrows) first = n - nrows;
 	if (first < 0) first = 0;
-	int ty = (row_h - 8 * sy) / 2;
-	for (int r = first; r < n && r < first + nrows; r++)
+	int ty = (row_h + 9) / 2; // the baseline: small capitals are 9 pixels tall
+	int shown = 0;
+	for (int r = first; r < n && r < first + nrows; r++, shown++)
 	{
 		lt_ch *ch = rows[r].ch;
 		int y = top + (r - first) * row_h, is_sel = r == sel;
-		fb_fill_rect(x0, y + sy, chw - sx, row_h - 2 * sy, is_sel ? LT_YELLOW : LT_CHCELL);
-		snprintf(line, sizeof(line), "%d %s", rows[r].num, ch->name);
-		lt_text_in(x0 + 3 * sx, y + ty, chw - 5 * sx, sx, sy, 1, line, is_sel ? LT_BLACK : LT_WHITE);
+		a_rect(x0, y + 1, chw - 2, row_h - 2, is_sel ? LT_YELLOW : LT_CHCELL);
+		snprintf(line, sizeof(line), "%d   %s", rows[r].num, ch->name);
+		lt_txt(&afont_small, x0 + 5, y + ty, chw - 12, line, is_sel ? LT_BLACK : LT_WHITE);
 		double t = t0;
 		for (int k = 0; k < 16 && t < t1; k++)
 		{
@@ -959,31 +1077,37 @@ static void lt_draw_guide(void)
 			else if (ch->kind == LT_PLUTO) what = "Pluto TV";
 			else what = ch->n ? "" : TR("In caricamento");
 			int px0 = gx + (int)((a - t0) / LT_SPAN * gwid), px1 = gx + (int)((b - t0) / LT_SPAN * gwid);
-			if (px1 - px0 > 2 * sx)
+			if (px1 - px0 > 3)
 			{
-				fb_fill_rect(px0 + sx, y + sy, px1 - px0 - sx, row_h - 2 * sy, is_sel ? LT_CELLS : (k & 1) ? LT_CELL2 : LT_CELL);
-				char cut[200];
-				snprintf(cut, sizeof(cut), "%s%s", i >= 0 && st < t0 ? "<" : "", what);
-				lt_text_in(px0 + 3 * sx, y + ty, px1 - px0 - 5 * sx, sx, sy, 0, cut, LT_WHITE);
+				a_rect(px0 + 1, y + 1, px1 - px0 - 1, row_h - 2, is_sel ? LT_CELLS : (k & 1) ? LT_CELL2 : LT_CELL);
+				char cut[260];
+				snprintf(cut, sizeof(cut), "%s%s", i >= 0 && st < t0 ? "< " : "", what);
+				lt_txt(&afont_small, px0 + 5, y + ty, px1 - px0 - 9, cut, LT_WHITE);
 			}
 			if (i < 0) break;
 			t = st + d + 0.5;
 		}
 	}
+	// now: a line down the programmes
+	if (shown)
+	{
+		int nx = gx + (int)((now - t0) / LT_SPAN * gwid);
+		a_rect_a(nx, hy - GY(4), 2, top - hy + GY(4) + shown * row_h, LT_YELLOW, 150);
+	}
 	if (!n)
 	{
 		const char *m = lt_status[0] ? TR("Carico la guida...") : TR("Nessun canale: controlla la rete");
-		lt_text_in(x0, top + 2 * sy, x1 - x0, sx, sy, 1, m, LT_WHITE);
+		lt_txt(&afont_text, x0, top + GY(24), x1 - x0, m, LT_WHITE);
 	}
 	char status[96];
 	snprintf(status, sizeof(status), "%s", lt_status);
 	pthread_mutex_unlock(&lt_lock);
 
-	if (status[0]) lt_text_in(x0, fb_h - 24 * sy, x1 - x0, sx, sy, 0, status, LT_GREY);
+	if (status[0]) lt_txt_c(&afont_small, W / 2, GY(20), 300, status, LT_GREY);
 	const char *help = PADK(TR("A Guarda  B Indietro  \x10\x11 Pagina  X Esci"));
-	if (text_w(help, sx) > mw) help = PADK(TR("A Guarda  B Indietro  X Esci"));
-	text_centre(fb_h - 12 * sy, sx, sy, 1, help, fb_rgb(230, 230, 230));
-	menu_end();
+	if (lt_txt_w(&afont_small, help) > x1 - x0) help = PADK(TR("A Guarda  B Indietro  X Esci"));
+	lt_txt_c(&afont_small, W / 2, H - GY(8), x1 - x0, help, fb_rgb(230, 230, 230));
+	lt_cv_end();
 }
 
 // What a channel plays now, copied out of the tables.
@@ -994,6 +1118,7 @@ typedef struct
 	char title[256], next[256];
 	char url[1024], url2[1024], aid[160], afile[512];
 	double offset;
+	double start, end; // the programme's times (0: live, Pluto TV)
 } lt_tune_t;
 
 // The channel (src, id) now. after: the item that just ended (-1 none):
@@ -1049,6 +1174,8 @@ static int lt_tune_info(int src, const char *id, int after, lt_tune_t *tu)
 	lt_item *it = &ch->items[i];
 	tu->idx = i;
 	tu->offset = off;
+	tu->start = ch->src == LT_BW ? it->start : now - off;
+	tu->end = tu->start + it->dur;
 	snprintf(tu->title, sizeof(tu->title), "%s", it->title);
 	int j = lt_after(ch, i);
 	if (j >= 0) snprintf(tu->next, sizeof(tu->next), "%s", ch->items[j].title);
@@ -1060,30 +1187,144 @@ static int lt_tune_info(int src, const char *id, int after, lt_tune_t *tu)
 	return 0;
 }
 
-// A full screen for the channel: its number and name, the programme, and a
-// line under it (tuning, no signal) with the keys.
-static void lt_draw_channel(const lt_tune_t *tu, const char *state, const char *help)
+// --- The channel's banner -----------------------------------------------------
+//
+// Like a pay TV box: a dark panel at the bottom with the channel's number
+// and name in a black box, the programme with its times and the next one,
+// the clock and the date. Grey only, so the same drawing goes in the layer
+// of the controls over the picture (while it plays) and in the black screen
+// (while the channel tunes).
+
+static int lt_b_ovl; // drawing in: 1 the layer of the controls (frame buffer lines), 0 the picture of the screens
+
+static void lt_plot(int x, int y, int v, int a)
 {
-	menu_begin();
-	int sx = menu_sx(), sy = menu_sy(), mw = menu_w();
-	fb_fill_rect(0, 0, fb_w, fb_h, LT_BG);
-	char line[256];
-	snprintf(line, sizeof(line), "CH %d", tu->num);
-	text_centre(60 * sy, 3 * sx, 3 * sy, 1, line, LT_YELLOW);
-	fit_text(line, sizeof(line), tu->name, (mw - 16 * sx) / (GLYPH_W * 2 * sx));
-	text_centre(96 * sy, 2 * sx, 2 * sy, 1, line, LT_WHITE);
-	fit_text(line, sizeof(line), tu->title, (mw - 16 * sx) / (GLYPH_W * sx));
-	text_centre(124 * sy, sx, sy, 0, line, LT_GREY);
-	text_centre(150 * sy, sx, sy, 1, state, LT_YELLOW);
-	if (help) text_centre(fb_h - 14 * sy, sx, sy, 1, PADK(help), fb_rgb(230, 230, 230));
-	menu_end();
+	if (a <= 0) return;
+	if (a > 255) a = 255;
+	if (lt_b_ovl) ovl_px(x, y - ovl_y, (uint8_t)v, (uint8_t)a);
+	else px_put(x, y, fb_rgb(v, v, v), a);
+}
+
+static void lt_brect(int x, int y, int w, int h, int v, int a)
+{
+	for (int j = 0; j < h; j++)
+		for (int i = 0; i < w; i++) lt_plot(x + i, y + j, v, a);
+}
+
+// Text in the font f, k pixels per font pixel, baseline y, cut to w pixels.
+static int lt_btext(const afont_t *f, int k, int x, int y, int w, const char *s, int v)
+{
+	if (w <= 0) return x;
+	char t[320];
+	lt_lat(t, sizeof(t), s);
+	a_fit(f, t, w / k);
+	for (const unsigned char *c = (const unsigned char *)t; *c; c++)
+	{
+		const afont_glyph_t *g = &f->g[*c];
+		const unsigned char *a = f->a + g->off;
+		for (int j = 0; j < g->h * k; j++)
+			for (int i = 0; i < g->w * k; i++)
+			{
+				int al = a[(j / k) * g->w + i / k];
+				if (al) lt_plot(x + g->x * k + i, y + g->y * k + j, v, al);
+			}
+		x += g->adv * k;
+	}
+	return x;
+}
+
+static int lt_btext_w(const afont_t *f, int k, const char *s) { return lt_txt_w(f, s) * k; }
+
+typedef struct { const afont_t *big, *mid, *sm; int k, pad, h; } lt_bfont_t;
+
+// Fonts and height of the banner on a screen H lines tall.
+static lt_bfont_t lt_bfonts(int H)
+{
+	lt_bfont_t b;
+	b.big = H >= 400 ? &afont_title : &afont_text;
+	b.mid = H >= 400 ? &afont_text : &afont_small;
+	b.sm = &afont_small;
+	b.k = H >= 900 ? 2 : 1;
+	b.pad = H * 8 / 480;
+	if (b.pad < 3) b.pad = 3;
+	b.h = 2 * b.pad + b.k * (b.big->size * 82 + b.mid->size * 145 + b.sm->size * 340) / 100;
+	return b;
+}
+
+// The banner of tu in a screen W x H, its panel from x mx to W - mx and from
+// line top. state: a line in place of the programme's times (tuning, no
+// signal); keys: the keys' line (NULL: none).
+static void lt_banner(const lt_tune_t *tu, const char *state, const char *keys, int W, int H, int mx, int top)
+{
+	lt_bfont_t f = lt_bfonts(H);
+	int k = f.k, pad = f.pad;
+	int b1 = top + pad + k * f.big->size * 82 / 100;
+	int b2 = b1 + k * f.mid->size * 145 / 100;
+	int b3 = b2 + k * f.sm->size * 155 / 100;
+	int b4 = b3 + k * f.sm->size * 155 / 100;
+	int x1 = W - mx - pad;
+	// the panel, a light line on its top
+	lt_brect(mx, top, W - 2 * mx, f.h, 40, 205);
+	lt_brect(mx, top, W - 2 * mx, H >= 400 ? 2 : 1, 200, 150);
+	// the channel: its number large and its name in a black box
+	int bx = mx + pad, bw = W * 96 / 640, bh = f.h - 2 * pad;
+	lt_brect(bx, top + pad, bw, bh, 0, 235);
+	char line[320], a[16], b[16];
+	snprintf(line, sizeof(line), "%d", tu->num);
+	int nw = lt_btext_w(f.big, k, line);
+	lt_btext(f.big, k, bx + (bw - nw) / 2, b2, bw, line, 255);
+	int namew = lt_btext_w(f.sm, k, tu->name);
+	if (namew > bw - 8) namew = bw - 8;
+	lt_btext(f.sm, k, bx + (bw - namew) / 2, b3 + (b4 - b3) / 2, bw - 8, tu->name, 210);
+	// the clock, the date and the service on the right
+	double now = time(NULL);
+	lt_clock_text(a, sizeof(a), now);
+	lt_date_text(b, sizeof(b), now);
+	const char *svc = tu->kind == LT_PLUTO ? "Pluto TV" : tu->src == LT_SP ? "Spelunkr" : "Back When";
+	int rw = lt_btext_w(f.big, k, a);
+	if (lt_btext_w(f.mid, k, b) > rw) rw = lt_btext_w(f.mid, k, b);
+	if (lt_btext_w(f.sm, k, svc) > rw) rw = lt_btext_w(f.sm, k, svc);
+	lt_btext(f.big, k, x1 - lt_btext_w(f.big, k, a), b1, rw, a, 255);
+	lt_btext(f.mid, k, x1 - lt_btext_w(f.mid, k, b), b2, rw, b, 220);
+	lt_btext(f.sm, k, x1 - lt_btext_w(f.sm, k, svc), b3, rw, svc, 180);
+	// the programme
+	int tx = bx + bw + 3 * pad / 2, tw = x1 - rw - 2 * pad - tx;
+	lt_btext(f.big, k, tx, b1, tw, tu->title[0] ? tu->title : tu->name, 255);
+	if (state) lt_btext(f.mid, k, tx, b2, tw, state, 255);
+	else if (tu->kind == LT_PLUTO || !(tu->end > tu->start)) lt_btext(f.mid, k, tx, b2, tw, TR("In diretta"), 220);
+	else
+	{
+		lt_clock_text(a, sizeof(a), tu->start);
+		lt_clock_text(b, sizeof(b), tu->end);
+		snprintf(line, sizeof(line), "%s - %s", a, b);
+		lt_btext(f.mid, k, tx, b2, tw, line, 220);
+	}
+	if (tu->next[0])
+	{
+		lt_clock_text(a, sizeof(a), tu->end);
+		if (tu->end > tu->start) snprintf(line, sizeof(line), "%s %s  %s", TR("Dopo:"), a, tu->next);
+		else snprintf(line, sizeof(line), "%s %s", TR("Dopo:"), tu->next);
+		lt_btext(f.sm, k, tx, b3, tw, line, 190);
+	}
+	if (keys) lt_btext(f.sm, k, tx, b4, x1 - tx, keys, 160);
+}
+
+// The black screen with the banner (tuning, no signal).
+static void lt_draw_black(const lt_tune_t *tu, const char *state, const char *keys)
+{
+	if (!lt_cv_begin()) return;
+	a_rect(0, 0, LT_CV_W, lt_cv_h, LT_BLACK);
+	lt_b_ovl = 0;
+	lt_bfont_t f = lt_bfonts(lt_cv_h);
+	lt_banner(tu, state, keys, LT_CV_W, lt_cv_h, 8, lt_cv_h - GY(20) - f.h);
+	lt_cv_end();
 }
 
 // No picture on this channel: waits for a key, or secs and then tries again.
 // Returns 1 / -1 channel up / down, 2 the guide, 3 quit, 0 try again.
 static int lt_no_signal(const lt_tune_t *tu, const char *state, double secs)
 {
-	lt_draw_channel(tu, state, TR("\x12\x13 Canale  B Guida  X Esci"));
+	lt_draw_black(tu, state, PADK(TR("\x12\x13 Canale  B Guida  X Esci")));
 	double until = now_seconds() + secs;
 	while (!quit_requested && now_seconds() < until)
 	{
@@ -1095,7 +1336,7 @@ static int lt_no_signal(const lt_tune_t *tu, const char *state, double secs)
 		case KEY_ESC: case KEY_BACKSPACE: return 2;
 		case KEY_TAB:
 			if (menu_confirm(TR(MMC_EXIT_QUESTION))) return 3;
-			lt_draw_channel(tu, state, TR("\x12\x13 Canale  B Guida  X Esci"));
+			lt_draw_black(tu, state, PADK(TR("\x12\x13 Canale  B Guida  X Esci")));
 			break;
 		}
 	}
@@ -1307,8 +1548,6 @@ static char lt_osd_state[96], lt_osd_info[512];
 static legend_t legend_live[] =
 {
 	{ "\x12 \x13", "Canale" },
-	{ "A", "Play/Pausa" },
-	{ "Y", "Info" },
 	{ "SELECT", "Formato" },
 	{ "B", "Guida" },
 	{ "X", "Esci" },
@@ -1321,9 +1560,10 @@ static int lt_key_hook(int code)
 	case KEY_UP: case KEY_NEXTSONG: lt_cmd = 1; return 2;
 	case KEY_DOWN: case KEY_PREVIOUSSONG: lt_cmd = -1; return 2;
 	case KEY_ESC: case KEY_BACKSPACE: lt_cmd = 2; return 2;
-	// Y: the channel's banner (every key shows it)
+	// Y and A: the channel's banner (every key shows it)
 	case KEY_SPACE: return 1;
-	// television: no jumps
+	// television: no pause and no jumps
+	case KEY_ENTER: case KEY_PLAY: case KEY_PLAYCD: case KEY_PAUSE: case KEY_PAUSECD: case KEY_PLAYPAUSE:
 	case KEY_LEFT: case KEY_RIGHT: case KEY_PAGEUP: case KEY_PAGEDOWN:
 	case KEY_FASTFORWARD: case KEY_REWIND: case KEY_STOP: case KEY_STOPCD:
 		return 1;
@@ -1338,6 +1578,29 @@ static void lt_osd_hook(osd_info_t *info)
 	info->legend = legend_live;
 	info->legend_n = sizeof(legend_live) / sizeof(legend_live[0]);
 	if (lt_live_kind == LT_PLUTO) info->time = info->duration = 0;
+}
+
+static lt_tune_t lt_playing; // the channel on screen: its banner
+
+// The controls while a channel plays: its banner in the layer, at the bottom
+// of the picture. The exit question and the format box keep the usual ones.
+static int lt_osd_draw(const osd_info_t *info)
+{
+	if (info->confirm_exit || info->format_label || !ovl_a || !ovl_cap) return 0;
+	lt_bfont_t f = lt_bfonts(fb_h);
+	int bm = fb_h * 16 / 480;
+	int rows = f.h + bm + 2;
+	int most = fb_h / 2;
+	if (acc.on && fb_w > 0 && (int)(ACC_OVL_LEN / ((size_t)fb_w * 2)) < most) most = (int)(ACC_OVL_LEN / ((size_t)fb_w * 2));
+	if (rows > most) return 0;
+	ovl_band(fb_h - rows);
+	memset(ovl_a, 0, (size_t)fb_w * ovl_h);
+	memset(ovl_v, 0, (size_t)fb_w * ovl_h);
+	lt_b_ovl = 1;
+	lt_banner(&lt_playing, NULL, PADK(TR("\x12\x13 Canale  B Guida  X Esci")), fb_w, fb_h, safe_x(), fb_h - bm - f.h);
+	ovl_smooth();
+	ovl_gen++;
+	return 1;
 }
 
 static void lt_media_opts(int hls)
@@ -1372,7 +1635,7 @@ static int lt_watch(void)
 		}
 		else
 		{
-			lt_draw_channel(&tu, TR("Sintonizzo..."), NULL);
+			lt_draw_black(&tu, TR("Sintonizzo..."), NULL);
 			char url[8192];
 			int ok = 1;
 			if (tu.kind == LT_PLUTO) ok = !lt_pluto_url(tu.pluto, url, sizeof(url));
@@ -1405,15 +1668,18 @@ static int lt_watch(void)
 				if (tu.next[0]) snprintf(lt_osd_info, sizeof(lt_osd_info), "%s  -  %s %s", tu.title, TR("Dopo:"), tu.next);
 				else snprintf(lt_osd_info, sizeof(lt_osd_info), "%s", tu.title);
 				lt_live_kind = tu.kind;
+				lt_playing = tu;
 				lt_cmd = 0;
 				play_key_hook = lt_key_hook;
 				play_osd_hook = lt_osd_hook;
+				play_osd_draw = lt_osd_draw;
 				native_retry();
 				native_fb = !mc.audio_only && !getenv("MC_ARMSCALE");
 				play_from = tu.offset > 1 ? tu.offset : -1;
 				int res = media_play(1);
 				play_key_hook = NULL;
 				play_osd_hook = NULL;
+				play_osd_draw = NULL;
 				native_fb = 0;
 				if (!(mc.audio_only && fb_menu)) fb_native(0, 0, 0);
 				media_close();

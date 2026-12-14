@@ -453,6 +453,7 @@ static int av_gaps, av_giveups; // sync skipped for a gap / gave up waiting, in 
 // and whether it is shown every other line (light mode).
 static AVFrame *yuv_last;
 static int yuv_half;
+static int yuv_x2; // a picture narrower than 640 drawn twice as wide (and in whole multiples of its lines)
 static int yuv_stream = -1;  // the file's pictures go out as YUV: -1 not decided yet
 
 // A DVD picture in a YUV framebuffer (yuv_dvd): copied line by line by
@@ -2228,6 +2229,33 @@ static void pack_yuyv_32(uint8_t *dst, const uint8_t *y, const uint8_t *u, const
 	}
 }
 
+// pack_yuyv doubling across (a picture narrower than 640 drawn twice as
+// wide): each source pixel gives two, with its colour. w is the output width.
+static void pack_yuyv_x2(uint8_t *dst, const uint8_t *y, const uint8_t *u, const uint8_t *v, int w)
+{
+	int x = 0; // output pixel
+#if defined(__arm__)
+	for (; x + 32 <= w; x += 32)
+	{
+		// 16 source pixels -> 32 output pixels = 16 pairs; 8 colour samples each twice
+		uint8x16x4_t o;
+		o.val[0] = o.val[2] = vld1q_u8(y + x / 2);
+		uint8x8_t cu = vld1_u8(u + x / 4), cv = vld1_u8(v + x / 4);
+		uint8x8x2_t zu = vzip_u8(cu, cu), zv = vzip_u8(cv, cv);
+		o.val[1] = vcombine_u8(zu.val[0], zu.val[1]);
+		o.val[3] = vcombine_u8(zv.val[0], zv.val[1]);
+		vst4q_u8(dst + 2 * x, o);
+	}
+#endif
+	for (; x + 1 < w; x += 2)
+	{
+		int p = x / 2;
+		dst[2 * x] = dst[2 * x + 2] = y[p];
+		dst[2 * x + 1] = u[p / 2];
+		dst[2 * x + 3] = v[p / 2];
+	}
+}
+
 // Two packed lines averaged (rounded down, as deinterlace_rgb does).
 static void yuv_mean(uint8_t *a, const uint8_t *b, int n)
 {
@@ -2439,6 +2467,10 @@ static void yuv_draw(void)
 	}
 	AVFrame *f = yuv_last;
 	int w = fb_w < (f ? f->width : 0) ? fb_w : (f ? f->width : 0);
+	// a picture narrower than 640: each pixel twice across, each line as
+	// many times as the frame buffer has lines for it (draw_video_frame)
+	int x2 = yuv_x2 && f && f->width < fb_w;
+	if (x2) w = fb_w < 2 * f->width ? fb_w : 2 * f->width;
 	w &= ~1;
 	// A picture wider than the framebuffer (only when it is wider than the
 	// screen) is narrowed here, while it is copied.
@@ -2473,7 +2505,7 @@ static void yuv_draw(void)
 	int old_core = (narrow32 || narrow21) && yuv_half && w == fb_w && !(fb_w & 31);
 	// any other format, when the core resamples (an accelerator's picture
 	// only: the ARM draws its own the same way)
-	int rs_core = f && !old_core && w == fb_w && acc_rs_fits(f->width, yuv_half ? f->height / 2 : f->height, fb_w, fb_h);
+	int rs_core = f && !x2 && !old_core && w == fb_w && acc_rs_fits(f->width, yuv_half ? f->height / 2 : f->height, fb_w, fb_h);
 	if (have_frame && f) acc_layout_note(old_core || rs_core);
 	if (((narrow32 || (accf && narrow21)) && yuv_half || (accf && rs_core)) && have_frame && f && f->data[0] && w == fb_w)
 	{
@@ -2512,7 +2544,7 @@ static void yuv_draw(void)
 		int band = y >= ovl_y && ovl_shown && ovl_a;
 		// a picture taller than the framebuffer (shortened, draw_video_frame)
 		// gives the nearest line
-		int ly = yuv_half ? 2 * y : (f && f->height > fb_h) ? y * f->height / fb_h : y;
+		int ly = yuv_half ? 2 * y : (f && (x2 || f->height > fb_h)) ? y * f->height / fb_h : y;
 		int cy = yuv_half ? y : ly / 2;
 		// rows are packed straight into the framebuffer; only rows under the
 		// controls go through row_buf, as the blend reads them back
@@ -2524,7 +2556,10 @@ static void yuv_draw(void)
 		else
 		{
 			fb_blank(dst + w * 2, (size_t)(fb_w - w) * 2);
-			if (narrow32)
+			if (x2)
+				pack_yuyv_x2(dst, f->data[0] + (size_t)ly * f->linesize[0], f->data[1] + (size_t)cy * f->linesize[1],
+					f->data[2] + (size_t)cy * f->linesize[2], w);
+			else if (narrow32)
 				pack_yuyv_32(dst, f->data[0] + (size_t)ly * f->linesize[0], f->data[1] + (size_t)cy * f->linesize[1],
 					f->data[2] + (size_t)cy * f->linesize[2], w);
 			else if (narrow && m16_ok)
@@ -2645,10 +2680,16 @@ static void draw_video_frame(AVFrame *f)
 		// copied, still in YUV (before, it went to RGB on the ARM: about 34 ms
 		// a picture). Not for light mode or interlaced pictures.
 		int shorten = mx == 1 && my == 1 && !half && fh < h && !(f->flags & AV_FRAME_FLAG_INTERLACED);
+		// A picture narrower than 640 (480x360, 512x384) doubled across, and
+		// its lines repeated, while it is copied: still in YUV (before, it went
+		// to RGB on the ARM: about 30 ms a picture at 960x720, pictures lost).
+		int widen = mx == 2 && fw == 2 * f->width && !half && !(f->flags & AV_FRAME_FLAG_INTERLACED) && !getenv("MC_NOYUVX2");
 		if (yuv_stream < 0)
 			yuv_stream = yuv_ok && !getenv("MC_NOYUV") && !frame_overlay && f->format == AV_PIX_FMT_YUV420P &&
-				!(f->flags & AV_FRAME_FLAG_INTERLACED) && mx == 1 && (fw == f->width || narrow) && (fh == h || shorten) && !(fw & 1);
-		int yuv = yuv_stream && yuv_ok && (fw == f->width || narrow) && (fh == h || shorten) && f->format == AV_PIX_FMT_YUV420P;
+				!(f->flags & AV_FRAME_FLAG_INTERLACED) && (mx == 1 || widen) && (fw == f->width || narrow || widen) &&
+				(fh == h || shorten || widen) && !(fw & 1);
+		int yuv = yuv_stream && yuv_ok && (fw == f->width || narrow || widen) && (fh == h || shorten || widen) &&
+			f->format == AV_PIX_FMT_YUV420P;
 		// DVD pictures too (step 3), when they are drawn at their own size: the
 		// subtitles, buttons and line blending are done while copying.
 		int dvd_yuv = frame_overlay && yuv_ovl_row && yuv_ok && !getenv("MC_NOYUV") && f->format == AV_PIX_FMT_YUV420P &&
@@ -2667,6 +2708,7 @@ static void draw_video_frame(AVFrame *f)
 			av_frame_unref(yuv_last);
 			if (av_frame_ref(yuv_last, f) < 0) return;
 			yuv_half = half;
+			yuv_x2 = widen && !dvd_yuv;
 			yuv_dvd = dvd_yuv;
 			yuv_ilace = (f->flags & AV_FRAME_FLAG_INTERLACED) != 0;
 			yuv_deint = dvd_yuv && yuv_ilace && !pic_fields;
@@ -2955,6 +2997,7 @@ static void fmt_close(void);
 static int (*play_key_hook)(int code);          // 1: key used; 2: used, playback ends with END_GOTO
 static int (*play_end_hook)(void);              // 0: end; 1: play again; 2: keep the last picture
 static void (*play_osd_hook)(osd_info_t *info); // menu choice on the controls
+static int (*play_osd_draw)(const osd_info_t *info); // draws its own controls in the layer (1), or 0: the usual ones
 static int play_osd_keep = 0;                   // controls always on screen (a menu)
 
 // Where the next media_play starts (seconds, a saved place), -1 from the
@@ -3273,7 +3316,7 @@ static int media_play(int in_playlist)
 			}
 			info.format_label = format_label();
 			info.format_button = format_button();
-			osd_build(&info);
+			if (!play_osd_draw || !play_osd_draw(&info)) osd_build(&info);
 			osd_built = t;
 			sub_shown[0] = 1; // the layer holds the controls now
 			p.dirty = 1;

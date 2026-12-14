@@ -2,6 +2,7 @@
 
 <!-- Next version (in testing, branch livetv; fold into the notes at release):
 - **Live TV:** a new source with old TV as channels (Back When, Spelunkr, Pluto TV), a 1990s-style cable guide, tuning joins the programme under way; up/down or ZL/ZR change channel. See README → Live TV.
+- **Small videos smooth:** pictures narrower than 640 (480x360, 512x384) are doubled while copied and go to the screen through the FPGA's colour conversion instead of the ARM's, so no pictures are lost.
 - **https:** the player reads https (Mbed TLS in FFmpeg), so Jellyfin over https works too.
 -->
 
