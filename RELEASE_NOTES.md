@@ -1,5 +1,10 @@
 > Developed with the help of AI (Anthropic's Claude).
 
+<!-- Next version (in testing, branch livetv; fold into the notes at release):
+- **Live TV:** a new source with old TV as channels (Back When, Spelunkr, Pluto TV), a 1990s-style cable guide, tuning joins the programme under way; up/down or ZL/ZR change channel. See README → Live TV.
+- **https:** the player reads https (Mbed TLS in FFmpeg), so Jellyfin over https works too.
+-->
+
 **MMC_Core 1.1** is a big update for the player; the core (`MMC_Core_20261211.rbf`) is the same as in 1.0.
 
 - **Smooth Jellyfin streaming:** the player now reads the stream in a thread of its own, so a slow moment on the network or the server no longer freezes the picture. Converted streams use longer segments and keep one connection open, so there are fewer waits.

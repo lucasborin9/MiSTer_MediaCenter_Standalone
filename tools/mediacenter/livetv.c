@@ -88,9 +88,11 @@ static int lt_opt(const char *name, int def)
 	return e && *e ? atoi(e) : def;
 }
 
+// Always in the list (the network may come up after the player starts):
+// without it the guide says so.
 static int lt_enabled(void)
 {
-	return lt_opt("MC_LIVETV", 1) && jf_has_network();
+	return lt_opt("MC_LIVETV", 1);
 }
 
 static void lt_set_status(const char *s)
