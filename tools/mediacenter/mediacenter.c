@@ -495,9 +495,13 @@ static struct
 static int rd_block = 1;   // decode_step waits for a packet (0: in fill, returns at once)
 static int rd_starved;     // fill: the queue was empty
 
+// Set around media_open by who opens a local playlist of network streams
+// (Live TV's Pluto TV playlist): read as from the network.
+static int media_net;
+
 static int rd_is_net(const char *path)
 {
-	return !strncmp(path, "http://", 7) || !strncmp(path, "https://", 8);
+	return media_net || !strncmp(path, "http://", 7) || !strncmp(path, "https://", 8);
 }
 
 // FFmpeg's interrupt callback: a read under way stops when the thread is told to.
@@ -985,6 +989,10 @@ static struct
 	int frames, key_frames; // pictures queued; their count when it was sent
 	double clock;         // copy of mc.clock for the thread
 } vt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
+
+// Pictures the start waits for, when fewer than the queue (Live TV: the
+// picture sooner; the queue fills while it plays). 0: the whole queue.
+static int preroll_pics;
 
 static void preroll_start(void)
 {
@@ -3241,7 +3249,7 @@ static int media_play(int in_playlist)
 				int ready = mc.vq_count;
 				int full = vq_full();
 				pthread_mutex_unlock(&vt.lock);
-				if (ready >= vq_depth() || full || t - preroll_t0 > MC_PREROLL || mc.eof || !vt.on)
+				if (ready >= (preroll_pics > 0 && preroll_pics < vq_depth() ? preroll_pics : vq_depth()) || full || t - preroll_t0 > MC_PREROLL || mc.eof || !vt.on)
 				{
 					preroll = 0;
 					if (dd.on) printf("mediacenter: diag start: %d pictures ready after %.0f ms\n", ready, 1000 * (t - preroll_t0));

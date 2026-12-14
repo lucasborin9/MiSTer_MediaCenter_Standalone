@@ -1450,20 +1450,44 @@ static int lt_no_signal(const lt_tune_t *tu, const char *state, double secs)
 
 // The file of an Internet Archive item on its server (that address answers
 // ranges; archive.org/download/ goes there through a redirect): asked with
-// the metadata API, kept for the next time.
+// the metadata API, kept for the next time. The tuning and the look-ahead
+// (lt_prefetch) both use it: the kept servers are under a lock.
+static struct { char id[160], host[96], dir[256]; } lt_ia_known[64];
+static int lt_ia_next;
+static pthread_mutex_t lt_ia_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int lt_ia_find(const char *id)
+{
+	for (int i = 0; i < 64; i++)
+		if (lt_ia_known[i].id[0] && !strcmp(lt_ia_known[i].id, id)) return i;
+	return -1;
+}
+
+static int lt_archive_known(const char *id)
+{
+	pthread_mutex_lock(&lt_ia_lock);
+	int k = lt_ia_find(id);
+	pthread_mutex_unlock(&lt_ia_lock);
+	return k >= 0;
+}
+
 static void lt_archive_url(const char *id, const char *file, char *url, size_t len)
 {
-	static struct { char id[160], host[96], dir[256]; } known[32];
-	static int next;
 	char pid[480], pfile[1536];
 	lt_pct(pid, sizeof(pid), id, 0);
 	lt_pct(pfile, sizeof(pfile), file, 1);
-	int k = -1;
-	for (int i = 0; i < 32 && k < 0; i++)
-		if (known[i].id[0] && !strcmp(known[i].id, id)) k = i;
+	char host[96] = "", dir[256] = "";
+	pthread_mutex_lock(&lt_ia_lock);
+	int k = lt_ia_find(id);
+	if (k >= 0)
+	{
+		snprintf(host, sizeof(host), "%s", lt_ia_known[k].host);
+		snprintf(dir, sizeof(dir), "%s", lt_ia_known[k].dir);
+	}
+	pthread_mutex_unlock(&lt_ia_lock);
 	if (k < 0)
 	{
-		char q[600], host[96] = "", dir[256] = "";
+		char q[600];
 		snprintf(q, sizeof(q), "https://archive.org/metadata/%s/d1", pid);
 		char *t = lt_get(q, 0, 1 << 16, NULL);
 		jv *v = jv_parse(t);
@@ -1478,15 +1502,67 @@ static void lt_archive_url(const char *id, const char *file, char *url, size_t l
 		free(t);
 		if (host[0] && dir[0] == '/' && !strchr(host, '/'))
 		{
-			k = next;
-			next = (next + 1) % 32;
-			snprintf(known[k].id, sizeof(known[k].id), "%s", id);
-			snprintf(known[k].host, sizeof(known[k].host), "%s", host);
-			snprintf(known[k].dir, sizeof(known[k].dir), "%s", dir);
+			pthread_mutex_lock(&lt_ia_lock);
+			if (lt_ia_find(id) < 0)
+			{
+				k = lt_ia_next;
+				lt_ia_next = (lt_ia_next + 1) % 64;
+				snprintf(lt_ia_known[k].id, sizeof(lt_ia_known[k].id), "%s", id);
+				snprintf(lt_ia_known[k].host, sizeof(lt_ia_known[k].host), "%s", host);
+				snprintf(lt_ia_known[k].dir, sizeof(lt_ia_known[k].dir), "%s", dir);
+			}
+			k = 1;
+			pthread_mutex_unlock(&lt_ia_lock);
 		}
 	}
-	if (k >= 0) snprintf(url, len, "https://%s%s/%s", known[k].host, known[k].dir, pfile);
+	if (k >= 0) snprintf(url, len, "https://%s%s/%s", host, dir, pfile);
 	else snprintf(url, len, "https://archive.org/download/%s/%s", pid, pfile);
+}
+
+// An archive.org/download/<id>/<file> address split into its item and file
+// (the file decoded). Returns 1 when it is one.
+static int lt_ia_split(const char *u, char *id, size_t idlen, char *file, size_t flen)
+{
+	const char *pre = "https://archive.org/download/";
+	size_t n = strlen(pre);
+	if (strncmp(u, pre, n)) return 0;
+	const char *s = u + n, *slash = strchr(s, '/');
+	if (!slash || slash == s || !slash[1] || strchr(u, '?')) return 0;
+	snprintf(id, idlen, "%.*s", (int)(slash - s), s);
+	size_t o = 0;
+	for (const char *p = slash + 1; *p && o + 1 < flen; p++)
+	{
+		if (*p == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2]))
+		{
+			char hx[3] = { p[1], p[2], 0 };
+			file[o++] = (char)strtol(hx, NULL, 16);
+			p += 2;
+		}
+		else file[o++] = *p;
+	}
+	file[o] = 0;
+	return 1;
+}
+
+// The look-ahead: while a channel plays, the servers of what the channels
+// above and below show are asked for in the background (a few seconds after
+// the start, so the picture comes first), and zapping to them skips that.
+static struct { char id[2][160]; double delay; } lt_pf;
+static int lt_pf_busy;
+
+static void *lt_prefetch_thread(void *arg)
+{
+	(void)arg;
+	for (double t0 = now_seconds(); now_seconds() - t0 < lt_pf.delay && !lt_stop;) usleep(100000);
+	for (int i = 0; i < 2 && !lt_stop; i++)
+	{
+		if (!lt_pf.id[i][0] || lt_archive_known(lt_pf.id[i])) continue;
+		char url[2048];
+		lt_archive_url(lt_pf.id[i], "x", url, sizeof(url));
+		printf("mediacenter: Live TV: look-ahead: server of %s %s\n", lt_pf.id[i], lt_archive_known(lt_pf.id[i]) ? "known" : "not found");
+	}
+	__atomic_store_n(&lt_pf_busy, 0, __ATOMIC_RELEASE);
+	return NULL;
 }
 
 // Pluto TV's session (boot): kept for as long as it says.
@@ -1562,11 +1638,31 @@ static void lt_resolve(char *dst, size_t len, const char *base, const char *uri)
 	snprintf(dst, len, "%s%s", b, uri);
 }
 
-// The stream of Pluto TV channel chid: the variant of its master playlist
-// with the most lines up to 576 (H.264), or the master itself when the sound
-// is a playlist of its own (FFmpeg then picks the variant).
-static int lt_pluto_url(const char *chid, char *url, size_t len)
+// The value of attribute name="..." in a playlist line, or "".
+static void lt_attr(char *dst, size_t len, const char *line, const char *name)
 {
+	dst[0] = 0;
+	char key[40];
+	snprintf(key, sizeof(key), "%s=\"", name);
+	const char *p = strstr(line, key);
+	if (!p) return;
+	p += strlen(key);
+	const char *e = strchr(p, '"');
+	if (!e) return;
+	snprintf(dst, len, "%.*s", (int)(e - p), p);
+}
+
+// The playlist written for Pluto TV: only the chosen picture and its sound.
+#define LT_PLUTO_LIST "/tmp/mmc_livetv_pluto.m3u8"
+
+// The stream of Pluto TV channel chid: the variant of its master playlist
+// with the most lines up to 576 (H.264). When the sound is a playlist of its
+// own, a master playlist of that variant and its sound is written to
+// LT_PLUTO_LIST (*local = 1): opened whole, Pluto's master makes FFmpeg read
+// every variant before it starts (seconds).
+static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
+{
+	*local = 0;
 	if (lt_pluto_boot()) return -1;
 	char tok[6144], master[8192];
 	lt_pct(tok, sizeof(tok), lt_pl_token, 0);
@@ -1581,12 +1677,18 @@ static int lt_pluto_url(const char *chid, char *url, size_t len)
 		return -1;
 	}
 	int best_h = 0, best_bw = 0, best_w = 0, best_fits = 0, sep_audio = 0, drm = 0;
-	char best[2048] = "";
+	char best[2048] = "", best_inf[2048] = "", cur_inf[2048] = "";
+	char *media[16];
+	int nmedia = 0;
 	int h = 0, w = 0, bw = 0, ok = 0, pending = 0;
 	char *save = NULL;
 	for (char *line = strtok_r(text, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save))
 	{
-		if (!strncmp(line, "#EXT-X-MEDIA:", 13) && strstr(line, "TYPE=AUDIO") && strstr(line, "URI=")) sep_audio = 1;
+		if (!strncmp(line, "#EXT-X-MEDIA:", 13) && strstr(line, "TYPE=AUDIO") && strstr(line, "URI="))
+		{
+			sep_audio = 1;
+			if (nmedia < 16) media[nmedia++] = strdup(line);
+		}
 		if ((!strncmp(line, "#EXT-X-SESSION-KEY:", 19) || !strncmp(line, "#EXT-X-KEY:", 11)) &&
 			(lt_has(line, "widevine") || lt_has(line, "fairplay") || lt_has(line, "playready") || lt_has(line, "sample-aes")))
 			drm = 1;
@@ -1598,6 +1700,7 @@ static int lt_pluto_url(const char *chid, char *url, size_t len)
 			if ((p = strstr(line, "BANDWIDTH="))) bw = atoi(p + 10);
 			p = strstr(line, "CODECS=\"");
 			ok = !p || strstr(p, "avc");
+			snprintf(cur_inf, sizeof(cur_inf), "%s", line);
 			pending = 1;
 			continue;
 		}
@@ -1616,6 +1719,7 @@ static int lt_pluto_url(const char *chid, char *url, size_t len)
 		if (better)
 		{
 			lt_resolve(best, sizeof(best), master, line);
+			snprintf(best_inf, sizeof(best_inf), "%s", cur_inf);
 			best_h = hh;
 			best_w = w;
 			best_bw = bw;
@@ -1623,23 +1727,56 @@ static int lt_pluto_url(const char *chid, char *url, size_t len)
 		}
 	}
 	free(text);
+	int r = 0;
 	if (drm)
 	{
 		printf("mediacenter: Live TV: Pluto TV channel %s is protected (DRM)\n", chid);
-		return -1;
+		r = -1;
 	}
-	if (!best[0]) snprintf(url, len, "%s", master);
+	else if (!best[0]) snprintf(url, len, "%s", master);
 	else if (sep_audio)
 	{
-		printf("mediacenter: Live TV: Pluto TV sound in its own playlist: the whole master playlist is opened\n");
-		snprintf(url, len, "%s", master);
+		// the variant's sound: the default of its group, or the first
+		char group[96], g[96];
+		lt_attr(group, sizeof(group), best_inf, "AUDIO");
+		int pick = -1;
+		for (int i = 0; i < nmedia; i++)
+		{
+			lt_attr(g, sizeof(g), media[i], "GROUP-ID");
+			if (group[0] && strcmp(g, group)) continue;
+			if (pick < 0) pick = i;
+			if (strstr(media[i], "DEFAULT=YES")) { pick = i; break; }
+		}
+		FILE *f = pick >= 0 ? fopen(LT_PLUTO_LIST, "w") : NULL;
+		if (f)
+		{
+			// the sound's line with its address made absolute
+			char uri[2048], abs[2048];
+			lt_attr(uri, sizeof(uri), media[pick], "URI");
+			lt_resolve(abs, sizeof(abs), master, uri);
+			const char *u = strstr(media[pick], "URI=\"");
+			const char *ue = u ? strchr(u + 5, '"') : NULL;
+			fprintf(f, "#EXTM3U\n");
+			if (u && ue) fprintf(f, "%.*sURI=\"%s\"%s\n", (int)(u - media[pick]), media[pick], abs, ue + 1);
+			fprintf(f, "%s\n%s\n", best_inf, best);
+			fclose(f);
+			printf("mediacenter: Live TV: Pluto TV variant %dx%d, %.2f Mbit/s, its sound apart\n", best_w, best_h, best_bw / 1e6);
+			snprintf(url, len, "%s", LT_PLUTO_LIST);
+			*local = 1;
+		}
+		else
+		{
+			printf("mediacenter: Live TV: Pluto TV sound in its own playlist: the whole master playlist is opened\n");
+			snprintf(url, len, "%s", master);
+		}
 	}
 	else
 	{
 		printf("mediacenter: Live TV: Pluto TV variant %dx%d, %.2f Mbit/s\n", best_w, best_h, best_bw / 1e6);
 		snprintf(url, len, "%s", best);
 	}
-	return 0;
+	for (int i = 0; i < nmedia; i++) free(media[i]);
+	return r;
 }
 
 // --- Watching -----------------------------------------------------------------
@@ -1733,17 +1870,62 @@ static int lt_tune_keys(void)
 	return 0;
 }
 
+// Starts the look-ahead for the channels above and below the selected one
+// (once the previous one has ended).
+static void lt_prefetch_start(void)
+{
+	if (__atomic_load_n(&lt_pf_busy, __ATOMIC_ACQUIRE)) return;
+	static lt_row rows[LT_ROWS_MAX];
+	int src[2] = { 0, 0 };
+	char cid[2][64] = { "", "" };
+	pthread_mutex_lock(&lt_lock);
+	int n = lt_view(rows, LT_ROWS_MAX);
+	int i = lt_find(rows, n, lt_sel_src, lt_sel_id);
+	if (i >= 0 && n > 1)
+		for (int k = 0; k < 2; k++)
+		{
+			int j = (((i + (k ? -1 : 1)) % n) + n) % n;
+			src[k] = rows[j].ch->src;
+			snprintf(cid[k], sizeof(cid[k]), "%s", rows[j].ch->id);
+		}
+	pthread_mutex_unlock(&lt_lock);
+	int any = 0;
+	for (int k = 0; k < 2; k++)
+	{
+		lt_pf.id[k][0] = 0;
+		lt_tune_t tu;
+		char file[512];
+		if (!cid[k][0] || lt_tune_info(src[k], cid[k], -1, &tu) || tu.kind == LT_PLUTO) continue;
+		if (tu.aid[0]) snprintf(lt_pf.id[k], sizeof(lt_pf.id[k]), "%s", tu.aid);
+		else if (!lt_ia_split(tu.url, lt_pf.id[k], sizeof(lt_pf.id[k]), file, sizeof(file))) lt_pf.id[k][0] = 0;
+		if (lt_pf.id[k][0] && !lt_archive_known(lt_pf.id[k])) any = 1;
+	}
+	if (!any) return;
+	lt_pf.delay = 4.0;
+	pthread_t th;
+	__atomic_store_n(&lt_pf_busy, 1, __ATOMIC_RELEASE);
+	if (pthread_create(&th, NULL, lt_prefetch_thread, NULL)) __atomic_store_n(&lt_pf_busy, 0, __ATOMIC_RELEASE);
+	else pthread_detach(th);
+}
+
 static void lt_media_opts(int hls)
 {
 	lt_set_opts(&media_opts, 0);
 	av_dict_set(&media_opts, "reconnect", "1", 0);
 	av_dict_set(&media_opts, "reconnect_on_network_error", "1", 0);
 	av_dict_set(&media_opts, "reconnect_delay_max", "5", 0);
+	// A short look at the stream before it starts (FFmpeg reads up to 5 s of
+	// it by default: on Pluto TV's streams, with no index, all of that)
+	av_dict_set(&media_opts, "probesize", "1000000", 0);
+	av_dict_set(&media_opts, "analyzeduration", "1000000", 0);
 	if (hls)
 	{
 		av_dict_set(&media_opts, "http_persistent", "1", 0);
 		av_dict_set(&media_opts, "http_multiple", "1", 0);
 	}
+	// the jumps in an MP4 (its index at the end, the programme's place) on
+	// the same connection: no new secure handshake for each
+	else av_dict_set(&media_opts, "multiple_requests", "1", 0);
 }
 
 // Watches the selected channel; up / down change it. Returns 1 to quit the
@@ -1771,10 +1953,15 @@ static int lt_watch(void)
 			lt_main_set = 1;
 			lt_aborted = 0;
 			open_abort = lt_tune_abort;
-			char url[8192];
-			int ok = 1;
-			if (tu.kind == LT_PLUTO) ok = !lt_pluto_url(tu.pluto, url, sizeof(url));
+			char url[8192], id[160], file[512];
+			int ok = 1, local = 0;
+			double t_tune = now_seconds();
+			if (tu.kind == LT_PLUTO) ok = !lt_pluto_url(tu.pluto, url, sizeof(url), &local);
 			else if (tu.aid[0]) lt_archive_url(tu.aid, tu.afile, url, sizeof(url));
+			// an archive.org/download address whose server is known: straight
+			// to it (archive.org would send there with a redirect)
+			else if (lt_ia_split(tu.url, id, sizeof(id), file, sizeof(file)) && lt_archive_known(id))
+				lt_archive_url(id, file, url, sizeof(url));
 			else snprintf(url, sizeof(url), "%s", tu.url);
 			int opened = 0;
 			if (ok && !lt_aborted)
@@ -1786,7 +1973,10 @@ static int lt_watch(void)
 				lt_log_url(shown, sizeof(shown), url);
 				printf("mediacenter: Live TV: CH %d %s: %s at %.0f s (%s)\n", tu.num, tu.name, tu.title, tu.offset, shown);
 				lt_media_opts(tu.kind == LT_PLUTO);
+				media_net = local;
 				opened = !media_open(url);
+				media_net = 0;
+				printf("mediacenter: Live TV: CH %d %s in %.1f s\n", tu.num, opened ? "opened" : "not opened", now_seconds() - t_tune);
 				if (!opened && tu.url2[0] && !lt_aborted)
 				{
 					av_dict_free(&media_opts);
@@ -1828,7 +2018,11 @@ static int lt_watch(void)
 				native_retry();
 				native_fb = !mc.audio_only && !getenv("MC_ARMSCALE");
 				play_from = tu.offset > 1 ? tu.offset : -1;
+				lt_prefetch_start();
+				// the picture sooner: 8 pictures ready instead of the whole queue
+				preroll_pics = 8;
 				int res = media_play(1);
+				preroll_pics = 0;
 				play_key_hook = NULL;
 				play_osd_hook = NULL;
 				play_osd_draw = NULL;
