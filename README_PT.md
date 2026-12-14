@@ -90,7 +90,7 @@ Os mesmos do MiSTer MediaCenter: A abrir / play-pause, B voltar, X sair, Y legen
 - **Spelunkr** ([spelunkr.tv](https://spelunkr.tv)): canais que repetem filmes e programas do Internet Archive num relógio. São numerados a partir da centena seguinte ao Back When (201, 202…).
 - **Pluto TV**: canais ao vivo; o player escolhe o fluxo de no máximo tamanho DVD.
 
-No guia: cima/baixo escolhem o canal, esquerda/direita ou L/R viram a página, **A** assiste, **B** volta às fontes. Assistindo: **cima/baixo** ou **ZL/ZR** trocam de canal, qualquer botão mostra a faixa do canal (número, programa com horário, o que vem depois, o relógio), **B** volta ao guia. Enquanto o canal sintoniza a tela fica preta com a faixa. Não há pausa nem avanço rápido: é TV.
+No guia: cima/baixo escolhem o canal, esquerda/direita ou L/R viram a página, **A** assiste, **B** volta às fontes. Assistindo: **cima/baixo** ou **ZL/ZR** trocam de canal, qualquer botão mostra a faixa do canal no alto (número, programa, minutos restantes, o que vem depois, o relógio), **B** volta ao guia. Enquanto o canal sintoniza a tela fica preta com a faixa, e cima/baixo continuam trocando de canal sem esperar. Não há pausa nem avanço rápido: é TV.
 
 O guia fica guardado em `/media/fat/linux/mmc_livetv/`, então aparece na hora da próxima vez. Precisa de rede e do horário certo no MiSTer (a hora da rede acerta). Esses serviços não têm interface oficial para outros players: um canal pode parar de funcionar, a Pluto TV só existe em alguns países, e os canais dela têm os anúncios de hoje. Só o player está envolvido: o core e o FPGA não mudam.
 

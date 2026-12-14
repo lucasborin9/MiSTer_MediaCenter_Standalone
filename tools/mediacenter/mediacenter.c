@@ -504,10 +504,18 @@ static int rd_is_net(const char *path)
 // Called often during a network wait; in the main loop (opening, a seek) it
 // also notes the buttons pressed meanwhile.
 static pthread_t rd_main_tid;
+// Set around an open by who opens: returns 1 to stop it (Live TV: a channel
+// key pressed while the channel tunes).
+static int (*open_abort)(void);
+
 static int rd_interrupt(void *opaque)
 {
 	(void)opaque;
-	if (pthread_equal(pthread_self(), rd_main_tid)) cl_joy_sample();
+	if (pthread_equal(pthread_self(), rd_main_tid))
+	{
+		cl_joy_sample();
+		if (open_abort && open_abort()) return 1;
+	}
 	return rd.stop;
 }
 
@@ -1518,10 +1526,30 @@ static double video_drawn_t;
 // Draws the page instead of fb_present (the audio player screen).
 static void (*fb_present_hook)(void);
 
+// A coloured band over the picture (Live TV's channel banner): built by its
+// owner for the frame buffer of the moment (its size and kind, RGB or YUYV)
+// and copied over each page after the picture, while tb_on and the controls
+// are shown (ovl_shown).
+static int tb_on, tb_x, tb_y, tb_w, tb_h, tb_fbw, tb_fbh, tb_isyuv;
+static uint8_t *tb_px; // tb_w x tb_h pixels: 4 bytes (RGB) or 2 (YUYV, tb_x and tb_w even)
+
+static void tb_apply(void)
+{
+	if (!tb_on || !ovl_shown || !tb_px || !fb_mem || tb_fbw != fb_w || tb_fbh != fb_h || tb_isyuv != (fb_yuv != 0)) return;
+	if (tb_x < 0 || tb_y < 0 || tb_x + tb_w > fb_w || tb_y + tb_h > fb_h) return;
+	int bpp = tb_isyuv ? 2 : 4;
+	for (int j = 0; j < tb_h; j++)
+		memcpy(fb_mem + (size_t)(tb_y + j) * fb_stride + (size_t)tb_x * bpp, tb_px + (size_t)j * tb_w * bpp, (size_t)tb_w * bpp);
+}
+
 static void fb_present_page(void)
 {
 	if (fb_present_hook) fb_present_hook();
-	else fb_present();
+	else
+	{
+		fb_present();
+		tb_apply();
+	}
 }
 
 static void fb_present_paged(void)
@@ -2472,12 +2500,14 @@ static void yuv_draw(void)
 	int x2 = yuv_x2 && f && f->width < fb_w;
 	if (x2) w = fb_w < 2 * f->width ? fb_w : 2 * f->width;
 	w &= ~1;
+	int exact2 = x2 && w == 2 * f->width;
 	// A picture wider than the framebuffer (only when it is wider than the
-	// screen) is narrowed here, while it is copied.
+	// screen) is narrowed here, while it is copied; one widened by less than
+	// twice is resampled the same way.
 	static int *map, map_src, map_w;
 	static map16_t *m16;
 	static int m16_ok;
-	int narrow = f && f->width > fb_w;
+	int narrow = f && (f->width > fb_w || (x2 && !exact2));
 	// exactly 3:2 (1920 on a 1280 screen): narrowed with NEON, averaging
 	int narrow32 = narrow && f->width * 2 == w * 3 && !(w & 3);
 	if (narrow && (map_src != f->width || map_w != w))
@@ -2544,7 +2574,8 @@ static void yuv_draw(void)
 		int band = y >= ovl_y && ovl_shown && ovl_a;
 		// a picture taller than the framebuffer (shortened, draw_video_frame)
 		// gives the nearest line
-		int ly = yuv_half ? 2 * y : (f && (x2 || f->height > fb_h)) ? y * f->height / fb_h : y;
+		// (or repeats lines: a picture of fewer lines, draw_video_frame's my)
+		int ly = yuv_half ? 2 * y : (f && f->height != fb_h) ? y * f->height / fb_h : y;
 		int cy = yuv_half ? y : ly / 2;
 		// rows are packed straight into the framebuffer; only rows under the
 		// controls go through row_buf, as the blend reads them back
@@ -2556,7 +2587,7 @@ static void yuv_draw(void)
 		else
 		{
 			fb_blank(dst + w * 2, (size_t)(fb_w - w) * 2);
-			if (x2)
+			if (exact2)
 				pack_yuyv_x2(dst, f->data[0] + (size_t)ly * f->linesize[0], f->data[1] + (size_t)cy * f->linesize[1],
 					f->data[2] + (size_t)cy * f->linesize[2], w);
 			else if (narrow32)
@@ -2683,12 +2714,18 @@ static void draw_video_frame(AVFrame *f)
 		// A picture narrower than 640 (480x360, 512x384) doubled across, and
 		// its lines repeated, while it is copied: still in YUV (before, it went
 		// to RGB on the ARM: about 30 ms a picture at 960x720, pictures lost).
-		int widen = mx == 2 && fw == 2 * f->width && !half && !(f->flags & AV_FRAME_FLAG_INTERLACED) && !getenv("MC_NOYUVX2");
+		// Narrowed to the window of its aspect (464 doubled to 908) it is
+		// resampled across while copied (yuv_draw's map).
+		int ilace = (f->flags & AV_FRAME_FLAG_INTERLACED) != 0;
+		int widen = mx == 2 && fw > f->width && !half && !ilace && !getenv("MC_NOYUVX2");
+		// A picture of fewer than 400 lines (640x360) with its lines repeated
+		// (my), also while it is copied.
+		int tall = mx == 1 && fw == f->width && fh > h && !half && !ilace && !getenv("MC_NOYUVX2");
 		if (yuv_stream < 0)
 			yuv_stream = yuv_ok && !getenv("MC_NOYUV") && !frame_overlay && f->format == AV_PIX_FMT_YUV420P &&
-				!(f->flags & AV_FRAME_FLAG_INTERLACED) && (mx == 1 || widen) && (fw == f->width || narrow || widen) &&
-				(fh == h || shorten || widen) && !(fw & 1);
-		int yuv = yuv_stream && yuv_ok && (fw == f->width || narrow || widen) && (fh == h || shorten || widen) &&
+				!ilace && (mx == 1 || widen) && (fw == f->width || narrow || widen) &&
+				(fh == h || shorten || widen || tall) && !(fw & 1);
+		int yuv = yuv_stream && yuv_ok && (fw == f->width || narrow || widen) && (fh == h || shorten || widen || tall) &&
 			f->format == AV_PIX_FMT_YUV420P;
 		// DVD pictures too (step 3), when they are drawn at their own size: the
 		// subtitles, buttons and line blending are done while copying.
@@ -3350,7 +3387,11 @@ static int media_play(int in_playlist)
 			// that band would flash. While pictures keep coming the next one
 			// brings the controls; otherwise it is drawn on a new page.
 			int accp = have_frame && fb_present_yuv && yuv_last && acc.on && acc_buf_of(yuv_last);
-			if (!accp) fb_present();
+			if (!accp)
+			{
+				fb_present();
+				tb_apply();
+			}
 			else if (!(p.state == ST_PLAY && t - video_drawn_t < 0.1))
 			{
 				fb_redraw = 1;
