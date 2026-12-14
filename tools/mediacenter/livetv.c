@@ -330,6 +330,37 @@ static int lt_item_cmp(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+// Back When's titles are "Name | Feature Presentation | 1959" (or
+// "COMMERCIAL BREAK | VINTAGE COMMERCIAL | Commercial For ... (1950)"):
+// shown as "Name (1959)", a commercial by its own name.
+static char *lt_bw_title(const char *t)
+{
+	char buf[512], *part[8];
+	int n = 0;
+	snprintf(buf, sizeof(buf), "%s", t);
+	for (char *p = buf; n < 8; )
+	{
+		part[n++] = p;
+		char *bar = strstr(p, " | ");
+		if (!bar) break;
+		*bar = 0;
+		p = bar + 3;
+	}
+	if (n < 3) return lt_dup_ascii(t);
+	for (int i = 0; i < n; i++)
+	{
+		while (*part[i] == ' ') part[i]++;
+		size_t l = strlen(part[i]);
+		while (l && part[i][l - 1] == ' ') part[i][--l] = 0;
+	}
+	if (!strcasecmp(part[0], "COMMERCIAL BREAK")) return lt_dup_ascii(part[2]);
+	const char *y = part[n - 1];
+	char out[512];
+	if (strlen(y) == 4 && isdigit((unsigned char)y[0]) && isdigit((unsigned char)y[3])) snprintf(out, sizeof(out), "%s (%s)", part[0], y);
+	else snprintf(out, sizeof(out), "%s", part[0]);
+	return lt_dup_ascii(out);
+}
+
 // The lineup and the schedules (texts parsed in place) into t. Returns 0
 // with *valid_until when there is a channel.
 static int lt_parse_bw(char *lineup, char *sched, lt_table *t, double *valid_until)
@@ -373,7 +404,7 @@ static int lt_parse_bw(char *lineup, char *sched, lt_table *t, double *valid_unt
 				if (d <= 0 || st <= 0 || !u[0]) continue;
 				lt_item *it = &ch->items[ch->n++];
 				const char *title = jv_str(i, "t");
-				it->title = lt_dup_ascii(title);
+				it->title = lt_bw_title(title);
 				it->url = strdup(u);
 				it->url2 = jv_str(i, "f")[0] ? strdup(jv_str(i, "f")) : NULL;
 				it->start = st;
