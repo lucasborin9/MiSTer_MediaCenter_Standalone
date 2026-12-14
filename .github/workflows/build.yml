@@ -19,17 +19,30 @@ jobs:
           wget -qO- "https://developer.arm.com/-/media/Files/downloads/gnu-a/10.2-2020.11/binrel/gcc-arm-10.2-2020.11-x86_64-arm-none-linux-gnueabihf.tar.xz?revision=d0b90559-3960-4e4b-9297-7ddbc3e52783&rev=d0b9055939604e4b92977ddbc3e52783&hash=0074C1529DE90C98726B80ED3EE0776C" | tar -xJ -C /opt
           echo "$(echo /opt/gcc-arm-*/bin)" >> "$GITHUB_PATH"
 
+      # Mbed TLS (Apache-2.0): https for FFmpeg (Live TV, Jellyfin over https)
+      - uses: actions/cache@v6
+        id: mbedtls-cache
+        with:
+          path: mbedtls-arm
+          key: mbedtls-2.28.9-${{ hashFiles('tools/mediacenter/build_mbedtls.sh') }}
+
+      - name: Build Mbed TLS for the MiSTer ARM
+        if: steps.mbedtls-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b v2.28.9 https://github.com/Mbed-TLS/mbedtls.git mbedtls-src
+          tools/mediacenter/build_mbedtls.sh mbedtls-src "$PWD/mbedtls-arm"
+
       - uses: actions/cache@v6
         id: ffmpeg-cache
         with:
           path: ffmpeg-arm
-          key: ffmpeg-n6.1.2-${{ hashFiles('tools/mediacenter/build_ffmpeg.sh', 'tools/mediacenter/ffmpeg-*.patch') }}
+          key: ffmpeg-n6.1.2-${{ hashFiles('tools/mediacenter/build_ffmpeg.sh', 'tools/mediacenter/build_mbedtls.sh', 'tools/mediacenter/ffmpeg-*.patch') }}
 
       - name: Build FFmpeg for the MiSTer ARM
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 -b n6.1.2 https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
-          tools/mediacenter/build_ffmpeg.sh ffmpeg-src "$PWD/ffmpeg-arm"
+          tools/mediacenter/build_ffmpeg.sh ffmpeg-src "$PWD/ffmpeg-arm" arm-none-linux-gnueabihf- "$PWD/mbedtls-arm"
 
       - uses: actions/cache@v6
         id: dvdnav-cache
@@ -60,7 +73,7 @@ jobs:
           tools/mediacenter/build_libxmp.sh libxmp-4.6.3 "$PWD/xmp-arm"
 
       - name: Build the MMC_Core player
-        run: make mediacenter_core FFMPEG="$PWD/ffmpeg-arm" DVDNAV="$PWD/dvdnav-arm" XMP="$PWD/xmp-arm" MC_BUILD="${{ github.run_number }}"
+        run: make mediacenter_core FFMPEG="$PWD/ffmpeg-arm" MBEDTLS="$PWD/mbedtls-arm" DVDNAV="$PWD/dvdnav-arm" XMP="$PWD/xmp-arm" MC_BUILD="${{ github.run_number }}"
 
       # the player, the helper, the setup script and libdvdcss; the core
       # (MMC_Core_<date>.rbf) comes from fpga_mmc_core.yml
