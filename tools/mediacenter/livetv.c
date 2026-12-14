@@ -1654,6 +1654,7 @@ static void lt_attr(char *dst, size_t len, const char *line, const char *name)
 
 // The playlist written for Pluto TV: only the chosen picture and its sound.
 #define LT_PLUTO_LIST "/tmp/mmc_livetv_pluto.m3u8"
+static char lt_pl_master[8192]; // Pluto's master playlist, if ours is refused
 
 // The stream of Pluto TV channel chid: the variant of its master playlist
 // with the most lines up to 576 (H.264). When the sound is a playlist of its
@@ -1762,6 +1763,7 @@ static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 			fclose(f);
 			printf("mediacenter: Live TV: Pluto TV variant %dx%d, %.2f Mbit/s, its sound apart\n", best_w, best_h, best_bw / 1e6);
 			snprintf(url, len, "%s", LT_PLUTO_LIST);
+			snprintf(lt_pl_master, sizeof(lt_pl_master), "%s", master);
 			*local = 1;
 		}
 		else
@@ -1977,6 +1979,14 @@ static int lt_watch(void)
 				opened = !media_open(url);
 				media_net = 0;
 				printf("mediacenter: Live TV: CH %d %s in %.1f s\n", tu.num, opened ? "opened" : "not opened", now_seconds() - t_tune);
+				// our own Pluto TV playlist refused: Pluto's whole one
+				if (!opened && local && !lt_aborted)
+				{
+					printf("mediacenter: Live TV: own Pluto TV playlist not opened, Pluto's whole one instead\n");
+					av_dict_free(&media_opts);
+					lt_media_opts(1);
+					opened = !media_open(lt_pl_master);
+				}
 				if (!opened && tu.url2[0] && !lt_aborted)
 				{
 					av_dict_free(&media_opts);
