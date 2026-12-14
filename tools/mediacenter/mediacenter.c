@@ -3450,6 +3450,7 @@ static void add_source(const char *label, const char *path)
 }
 
 static int jf_enabled(void);
+static int lt_enabled(void);
 
 static void scan_sources(void)
 {
@@ -3485,6 +3486,7 @@ static void scan_sources(void)
 	}
 	if (dir_has_entries("/media/fat/cifs")) add_source(TR("Rete (CIFS)"), "/media/fat/cifs");
 	if (jf_enabled()) add_source("Jellyfin", "jellyfin:");
+	if (lt_enabled()) add_source("Live TV", "livetv:");
 #ifndef MC_CORE_LINK
 	add_source(TR("Impostazioni"), "settings:");
 	add_source(TR("Regola CRT (dimensioni e posizione)"), "crt:");
@@ -5423,6 +5425,7 @@ static void settings_screen(void)
 #include "core_osd.c"
 #endif
 #include "jellyfin.c"
+#include "livetv.c"
 
 static int run_browser(void)
 {
@@ -5472,6 +5475,11 @@ static int run_browser(void)
 		if (!strcmp(sources[sel].path, "jellyfin:"))
 		{
 			if (jf_browse()) break;
+			continue;
+		}
+		if (!strcmp(sources[sel].path, "livetv:"))
+		{
+			if (lt_browse()) break;
 			continue;
 		}
 		if (!sources[sel].path[0])

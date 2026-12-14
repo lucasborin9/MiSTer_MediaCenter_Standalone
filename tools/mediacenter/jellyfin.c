@@ -46,7 +46,7 @@ typedef struct jv
 	struct jv *c, *nx; // first child, next sibling
 } jv;
 
-static char *jp;
+static __thread char *jp; // per thread: Live TV parses its guide in its own (livetv.c)
 
 static void jv_free(jv *v)
 {
