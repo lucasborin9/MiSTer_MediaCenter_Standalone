@@ -1963,6 +1963,16 @@ static void lt_media_opts(int hls)
 		av_dict_set(&media_opts, "http_persistent", "1", 0);
 		av_dict_set(&media_opts, "http_multiple", "1", 0);
 	}
+	else
+	{
+		// An MP4's chapter list makes FFmpeg jump through the whole file at
+		// the open (a new connection each: seconds); its edit list makes it
+		// rebuild the index of every picture (seconds of CPU on a file of
+		// hours). Neither matters for joining a channel mid-programme.
+		av_dict_set(&media_opts, "ignore_chapters", "1", 0);
+		// MC_LIVETV_EDITLIST=1 keeps the edit lists (a channel starting off its place)
+		if (!getenv("MC_LIVETV_EDITLIST")) av_dict_set(&media_opts, "ignore_editlist", "1", 0);
+	}
 	// (multiple_requests, one connection for an MP4's jumps, was tried: the
 	// Internet Archive then cut streams at their start, broken headers)
 	// MC_NET_RCVBUF (bytes): a fixed receive buffer for each connection, to
@@ -2030,7 +2040,13 @@ static int lt_watch(void)
 				lt_media_opts(tu.kind == LT_PLUTO);
 				if (local) lt_local_opts();
 				media_net = local;
+				struct timespec cpu0, cpu1;
+				clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu0);
+				double w0 = now_seconds();
 				opened = !media_open(url);
+				clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1);
+				printf("mediacenter: net: the open took %.1f s, of which %.1f s of CPU work on this thread\n", now_seconds() - w0,
+					(cpu1.tv_sec - cpu0.tv_sec) + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e9);
 				media_net = 0;
 				printf("mediacenter: Live TV: CH %d %s in %.1f s\n", tu.num, opened ? "opened" : "not opened", now_seconds() - t_tune);
 				// our own Pluto TV playlist refused: Pluto's whole one
