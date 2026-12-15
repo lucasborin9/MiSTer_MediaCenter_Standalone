@@ -1641,8 +1641,6 @@ static void *lt_prefetch_thread(void *arg)
 	(void)arg;
 	// below the picture and the sound in the processor's turns
 	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
-	// not while the channel fills its start: it would share the network with it
-	for (double t0 = now_seconds(); !play_pic_shown && now_seconds() - t0 < 30 && !lt_pf_interrupt(NULL);) usleep(100000);
 	for (double t0 = now_seconds(); now_seconds() - t0 < lt_pf.delay && !lt_pf_interrupt(NULL);) usleep(100000);
 	AVDictionary *o = NULL;
 	lt_set_opts(&o, 0);
