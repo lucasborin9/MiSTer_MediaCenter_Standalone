@@ -994,6 +994,12 @@ static struct
 // picture sooner; the queue fills while it plays). 0: the whole queue.
 static int preroll_pics;
 
+// Live TV: playback ends (play_stalled set) when no picture has been shown
+// for this many seconds while playing: a stream that broke stays black
+// otherwise. 0: off.
+static double play_stall_limit;
+static int play_stalled;
+
 static void preroll_start(void)
 {
 	preroll = vt.on && !svcd_on;
@@ -3094,12 +3100,26 @@ static int media_play(int in_playlist)
 
 	int result = END_DONE, natural_end = 0;
 	double last = now_seconds(), osd_built = 0, bg_look = last, bg_t0 = last;
+	double stall_t = last;
+	int stall_shown = frames_shown;
+	play_stalled = 0;
 	while (!quit_requested)
 	{
 		double t = now_seconds();
 		double elapsed = t - last;
 		last = t;
 		if (p.state == ST_PLAY) loop_diag_round(t, elapsed);
+		if (p.state != ST_PLAY || frames_shown != stall_shown || mc.vstream < 0)
+		{
+			stall_shown = frames_shown;
+			stall_t = t;
+		}
+		else if (play_stall_limit > 0 && t - stall_t > play_stall_limit)
+		{
+			printf("mediacenter: no picture for %.0f s: the stream stopped\n", t - stall_t);
+			play_stalled = 1;
+			break;
+		}
 		cpu_diag(t, 0);
 		spawn_scan(t);
 		// every second in the first 20 s of the video, then every 10 s

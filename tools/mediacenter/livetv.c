@@ -1925,16 +1925,25 @@ static void lt_media_opts(int hls)
 		av_dict_set(&media_opts, "http_persistent", "1", 0);
 		av_dict_set(&media_opts, "http_multiple", "1", 0);
 	}
-	// the jumps in an MP4 (its index at the end, the programme's place) on
-	// the same connection: no new secure handshake for each
-	else av_dict_set(&media_opts, "multiple_requests", "1", 0);
+	// (multiple_requests, one connection for an MP4's jumps, was tried: the
+	// Internet Archive then cut streams at their start, broken headers)
 }
+
+// Our own Pluto TV playlist is a local file: FFmpeg lets a local playlist
+// open only local files unless told which protocols its parts may use.
+static void lt_local_opts(void)
+{
+	av_dict_set(&media_opts, "protocol_whitelist", "file,http,https,tcp,tls,crypto,data", 0);
+}
+
+static int lt_fails; // the stream stopped or ended early, in a row, this channel
 
 // Watches the selected channel; up / down change it. Returns 1 to quit the
 // application, 0 back to the guide.
 static int lt_watch(void)
 {
 	int after = -1;
+	lt_fails = 0;
 	for (;;)
 	{
 		if (quit_requested) return 1;
@@ -1975,6 +1984,7 @@ static int lt_watch(void)
 				lt_log_url(shown, sizeof(shown), url);
 				printf("mediacenter: Live TV: CH %d %s: %s at %.0f s (%s)\n", tu.num, tu.name, tu.title, tu.offset, shown);
 				lt_media_opts(tu.kind == LT_PLUTO);
+				if (local) lt_local_opts();
 				media_net = local;
 				opened = !media_open(url);
 				media_net = 0;
@@ -2000,6 +2010,7 @@ static int lt_watch(void)
 			if (lt_aborted)
 			{
 				printf("mediacenter: Live TV: tuning of CH %d stopped by a key\n", tu.num);
+				lt_fails = 0;
 				if (opened)
 				{
 					media_close();
@@ -2031,7 +2042,13 @@ static int lt_watch(void)
 				lt_prefetch_start();
 				// the picture sooner: 8 pictures ready instead of the whole queue
 				preroll_pics = 8;
+				// a stream that stops (no picture for 10 s) is tuned again
+				play_stall_limit = mc.vstream >= 0 ? 10 : 0;
 				int res = media_play(1);
+				int stalled = play_stalled;
+				play_stall_limit = 0;
+				play_stalled = 0;
+				double pos = mc.clock, dur = mc.duration;
 				preroll_pics = 0;
 				play_key_hook = NULL;
 				play_osd_hook = NULL;
@@ -2043,9 +2060,29 @@ static int lt_watch(void)
 				av_dict_free(&media_opts);
 				if (res == END_QUIT) return 1;
 				if (res == END_BACK) return 0;
-				if (res == END_GOTO) cmd = lt_cmd;
+				if (res == END_GOTO) { cmd = lt_cmd; lt_fails = 0; }
+				// the stream stopped, or the file ended well before its end (a
+				// network error reads as the end): the same channel again, at
+				// the place the schedule has reached. Three times in a row: the
+				// next programme (Pluto TV: "No signal" a while).
+				else if (stalled || (tu.kind != LT_PLUTO && dur > 0 && pos < dur - 10))
+				{
+					lt_fails++;
+					printf("mediacenter: Live TV: CH %d %s at %.0f of %.0f s, tuning again (%d)\n", tu.num,
+						stalled ? "stopped" : "ended early", pos, dur, lt_fails);
+					if (lt_fails >= 3)
+					{
+						lt_fails = 0;
+						if (tu.kind == LT_PLUTO) cmd = lt_no_signal(&tu, TR("Nessun segnale"), 10);
+						else after = tu.idx;
+					}
+				}
 				// the programme ended: the next one on this channel
-				else if (tu.kind != LT_PLUTO) after = tu.idx;
+				else
+				{
+					lt_fails = 0;
+					if (tu.kind != LT_PLUTO) after = tu.idx;
+				}
 			}
 		}
 		if (cmd == 3) return 1;

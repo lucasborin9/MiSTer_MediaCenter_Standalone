@@ -2,7 +2,7 @@
 
 <!-- Next version (in testing, branch livetv; fold into the notes at release):
 - **Live TV:** a new source with old TV as channels (Back When, Spelunkr, Pluto TV), a 1990s-style cable guide, tuning joins the programme under way; up/down or ZL/ZR change channel. See README → Live TV.
-  Tuning is quick: Pluto TV opens only the chosen stream, the player looks at the stream briefly before starting, jumps in an MP4 reuse the connection, and the servers of the channels above and below are looked up in advance.
+  Tuning is quick: Pluto TV opens only the chosen stream, the player looks at the stream briefly before starting, and the servers of the channels above and below are looked up in advance. A channel whose stream stops, or ends before its time, is tuned again by itself.
 - **Small videos smooth:** pictures narrower than 640 (480x360, 512x384) or of fewer than 400 lines (640x360) are enlarged while copied and go to the screen through the FPGA's colour conversion instead of the ARM's, so no pictures are lost.
 - **https:** the player reads https (Mbed TLS in FFmpeg), so Jellyfin over https works too.
 -->
