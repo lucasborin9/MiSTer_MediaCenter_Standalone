@@ -230,6 +230,30 @@ static void lt_log_url(char *dst, size_t len, const char *url)
 	if (q) *q = 0;
 }
 
+static int lt_get_cookies;    // lt_get keeps the cookies of its answer
+static char lt_cookies[4096];
+
+// Our own Pluto TV playlist in the log (addresses without their query: it
+// carries the session key), to see why FFmpeg finds nothing in it.
+static void lt_dump_list(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) return;
+	char line[4096];
+	while (fgets(line, sizeof(line), f))
+	{
+		int cr = strchr(line, '\r') != NULL;
+		line[strcspn(line, "\r\n")] = 0;
+		char *q = strchr(line, '?');
+		if (q) strcpy(q, "?...");
+		// the query inside a URI="..." attribute keeps its closing quote
+		if (q && strstr(line, "URI=\"")) strcat(line, "\"");
+		if (strlen(line) > 220) strcpy(line + 217, "...");
+		printf("mediacenter: Live TV: own playlist | %s%s\n", line, cr ? " (CR)" : "");
+	}
+	fclose(f);
+}
+
 // GETs url; returns the body (to free, NUL ended) or NULL.
 static char *lt_get(const char *url, int json, size_t max, size_t *out_len)
 {
@@ -270,6 +294,15 @@ static char *lt_get(const char *url, int json, size_t max, size_t *out_len)
 		int n = avio_read(pb, (unsigned char *)buf + len, (int)(cap - len - 1));
 		if (n <= 0) break;
 		len += n;
+	}
+	// the cookies the server set (Pluto TV's master playlist: diagnostic)
+	if (lt_get_cookies)
+	{
+		uint8_t *v = NULL;
+		lt_cookies[0] = 0;
+		if (av_opt_get(pb, "cookies", AV_OPT_SEARCH_CHILDREN, &v) >= 0 && v)
+			snprintf(lt_cookies, sizeof(lt_cookies), "%s", (char *)v);
+		av_free(v);
 	}
 	avio_closep(&pb);
 	av_log_set_level(log_level);
@@ -1661,6 +1694,7 @@ static char lt_pl_master[8192]; // Pluto's master playlist, if ours is refused
 // own, a master playlist of that variant and its sound is written to
 // LT_PLUTO_LIST (*local = 1): opened whole, Pluto's master makes FFmpeg read
 // every variant before it starts (seconds).
+static void lt_dump_list(const char *path);
 static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 {
 	*local = 0;
@@ -1669,7 +1703,10 @@ static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 	lt_pct(tok, sizeof(tok), lt_pl_token, 0);
 	snprintf(master, sizeof(master), "%s/v2/stitch/hls/channel/%s/master.m3u8?%s&jwt=%s&masterJWTPassthrough=true",
 		lt_pl_stitcher, chid, lt_pl_params, tok);
+	lt_get_cookies = 1;
 	char *text = lt_get(master, 0, 1 << 20, NULL);
+	lt_get_cookies = 0;
+	printf("mediacenter: Live TV: Pluto TV master playlist %s cookies (%d bytes)\n", lt_cookies[0] ? "set" : "set no", (int)strlen(lt_cookies));
 	if (!text || strncmp(text, "#EXTM3U", 7))
 	{
 		free(text);
@@ -1761,6 +1798,7 @@ static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 			if (u && ue) fprintf(f, "%.*sURI=\"%s\"%s\n", (int)(u - media[pick]), media[pick], abs, ue + 1);
 			fprintf(f, "%s\n%s\n", best_inf, best);
 			fclose(f);
+			lt_dump_list(LT_PLUTO_LIST);
 			printf("mediacenter: Live TV: Pluto TV variant %dx%d, %.2f Mbit/s, its sound apart\n", best_w, best_h, best_bw / 1e6);
 			snprintf(url, len, "%s", LT_PLUTO_LIST);
 			snprintf(lt_pl_master, sizeof(lt_pl_master), "%s", master);
@@ -1927,6 +1965,10 @@ static void lt_media_opts(int hls)
 	}
 	// (multiple_requests, one connection for an MP4's jumps, was tried: the
 	// Internet Archive then cut streams at their start, broken headers)
+	// MC_NET_RCVBUF (bytes): a fixed receive buffer for each connection, to
+	// try a bigger window than the system gives (capped by net.core.rmem_max)
+	const char *rb = getenv("MC_NET_RCVBUF");
+	if (rb && atoi(rb) > 0) av_dict_set(&media_opts, "recv_buffer_size", rb, 0);
 }
 
 // Our own Pluto TV playlist is a local file: FFmpeg lets a local playlist
@@ -1968,6 +2010,7 @@ static int lt_watch(void)
 			int ok = 1, local = 0;
 			double t_tune = now_seconds();
 			net_log_on();
+			net_sys_report();
 			if (tu.kind == LT_PLUTO) ok = !lt_pluto_url(tu.pluto, url, sizeof(url), &local);
 			else if (tu.aid[0]) lt_archive_url(tu.aid, tu.afile, url, sizeof(url));
 			// an archive.org/download address whose server is known: straight
@@ -2004,7 +2047,11 @@ static int lt_watch(void)
 					lt_media_opts(0);
 					opened = !media_open(tu.url2);
 				}
-				if (opened) printf("mediacenter: net: opened after %d requests, %lld KB of the file read\n", net_log_reqs, (long long)(net_bytes() / 1024));
+				if (opened)
+				{
+					printf("mediacenter: net: opened after %d requests, %lld KB of the file read\n", net_log_reqs, (long long)(net_bytes() / 1024));
+					net_tcp_report("opened");
+				}
 				if (!opened) av_dict_free(&media_opts);
 			}
 			open_abort = NULL;

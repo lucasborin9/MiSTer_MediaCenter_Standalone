@@ -28,6 +28,9 @@ static double video_aspect = 4.0 / 3.0;
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -543,6 +546,53 @@ static void net_hdr(const char *req, const char *name, char *out, size_t len)
 	out[n] = 0;
 }
 
+// The system's limits on a connection's receive buffer (they cap its speed
+// over a long distance: the window it may keep in flight per round trip).
+static void net_sys_report(void)
+{
+	static int done;
+	if (done) return;
+	done = 1;
+	static const char *const files[] = {
+		"/proc/sys/net/ipv4/tcp_rmem", "/proc/sys/net/core/rmem_max",
+		"/proc/sys/net/ipv4/tcp_window_scaling", "/proc/sys/net/ipv4/tcp_adv_win_scale",
+		"/proc/sys/net/ipv4/tcp_congestion_control",
+	};
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+	{
+		char v[128] = "?";
+		FILE *f = fopen(files[i], "r");
+		if (f)
+		{
+			if (!fgets(v, sizeof(v), f)) strcpy(v, "?");
+			fclose(f);
+		}
+		v[strcspn(v, "\r\n")] = 0;
+		printf("mediacenter: net: %s = %s\n", files[i] + 10, v);
+	}
+}
+
+// The state of each open TCP connection of the player: round trip, window
+// scaling and the receive buffer the kernel gives it.
+static void net_tcp_report(const char *when)
+{
+	for (int fd = 3; fd < 256; fd++)
+	{
+		struct tcp_info ti;
+		socklen_t len = sizeof(ti);
+		memset(&ti, 0, sizeof(ti));
+		if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &len) || len < 32) continue;
+		if (ti.tcpi_state != 1) continue; // established only
+		int rcvbuf = 0;
+		socklen_t bl = sizeof(rcvbuf);
+		getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, &bl);
+		printf("mediacenter: net: %s, connection %d: round trip %.0f ms, window scaling %s (us %d, server %d), "
+			"receive space %u KB, buffer %d KB, congestion window %u\n",
+			when, fd, ti.tcpi_rtt / 1000.0, (ti.tcpi_options & 4) ? "on" : "off",
+			ti.tcpi_rcv_wscale, ti.tcpi_snd_wscale, ti.tcpi_rcv_space / 1024, rcvbuf / 1024, ti.tcpi_snd_cwnd);
+	}
+}
+
 static void net_log_cb(void *avcl, int level, const char *fmt, va_list vl)
 {
 	if (level <= AV_LOG_ERROR)
@@ -553,6 +603,17 @@ static void net_log_cb(void *avcl, int level, const char *fmt, va_list vl)
 	if (!net_log || !pthread_equal(pthread_self(), net_log_tid)) return;
 	char line[2048];
 	vsnprintf(line, sizeof(line), fmt, vl);
+	// warnings (an http error, a playlist refused) and the HLS reader's own
+	// messages, while tuning
+	const AVClass *cls = avcl ? *(const AVClass **)avcl : NULL;
+	int hls = cls && cls->class_name && strstr(cls->class_name, "hls");
+	if (level <= AV_LOG_WARNING || (hls && level <= AV_LOG_VERBOSE))
+	{
+		line[strcspn(line, "?\r\n")] = 0;
+		if (strlen(line) > 200) strcpy(line + 197, "...");
+		printf("mediacenter: net +%.2f s: [%s] %s\n", now_seconds() - net_log_t0, cls && cls->class_name ? cls->class_name : "-", line);
+		return;
+	}
 	double t = now_seconds() - net_log_t0;
 	long long kb = (long long)(net_bytes() / 1024);
 	if (!strncmp(line, "request: ", 9))
@@ -589,6 +650,7 @@ static void rd_measure(int ended)
 	if (d > 0.01)
 		printf("mediacenter: net: reading thread read %.0f KB in %.2f s = %.2f Mbit/s on one connection (%s)\n",
 			kb, d, kb * 8.0 / 1024.0 / d, ended ? "the stream ended" : d >= 15 ? "15 s" : "read-ahead full");
+	net_tcp_report("reading");
 	net_log_off();
 }
 static int rd_block = 1;   // decode_step waits for a packet (0: in fill, returns at once)
