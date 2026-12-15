@@ -1389,8 +1389,9 @@ static int lt_tb_build(const lt_tune_t *tu)
 	double now = time(NULL);
 	int live = tu->kind == LT_PLUTO || !(tu->end > tu->start);
 	int gone = live ? 0 : (int)(400 * (now - tu->start) / (tu->end - tu->start));
+	int ol = crt_out_lines();
 	char sig[sizeof(lt_tb_sig)];
-	snprintf(sig, sizeof(sig), "%d|%d|%d|%.3f|%d|%s|%s|%s|%ld|%d", fb_w, fb_h, fb_yuv != 0, asp, tu->num, tu->name, tu->title,
+	snprintf(sig, sizeof(sig), "%d|%d|%d|%d|%.3f|%d|%s|%s|%s|%ld|%d", fb_w, fb_h, ol, fb_yuv != 0, asp, tu->num, tu->name, tu->title,
 		tu->next, (long)(now / 60), gone);
 	if (tb_px && !strcmp(sig, lt_tb_sig)) return 1;
 	if (!lt_bn_draw(tu, NULL, bw_u)) return 0;
@@ -1398,7 +1399,24 @@ static int lt_tb_build(const lt_tune_t *tu)
 	if (w < 16 || h < 8 || x + w > fb_w || y + h > fb_h) return 0;
 	uint32_t *rgb = (uint32_t *)malloc((size_t)w * h * 4);
 	if (!rgb) return 0;
-	lt_bn_scale(rgb, w, w, h);
+	if (ol)
+	{
+		// 240p / 288p from a taller frame buffer: drawn at the lines that reach
+		// the screen, each repeated over the frame buffer lines that make it,
+		// so the text keeps all its strokes whichever line the scaler takes
+		int l0 = (int)((long long)y * ol / fb_h), l1 = (int)((long long)(y + h - 1) * ol / fb_h);
+		int hs = l1 - l0 + 1;
+		uint32_t *few = (uint32_t *)malloc((size_t)w * hs * 4);
+		if (!few) { free(rgb); return 0; }
+		lt_bn_scale(few, w, w, hs);
+		for (int r = 0; r < h; r++)
+		{
+			int s = (int)((long long)(y + r) * ol / fb_h) - l0;
+			memcpy(rgb + (size_t)r * w, few + (size_t)(s < 0 ? 0 : s >= hs ? hs - 1 : s) * w, (size_t)w * 4);
+		}
+		free(few);
+	}
+	else lt_bn_scale(rgb, w, w, h);
 	int yuv = fb_yuv != 0;
 	uint8_t *px = (uint8_t *)realloc(tb_px, (size_t)w * h * (yuv ? 2 : 4));
 	if (!px) { free(rgb); return 0; }
@@ -1651,6 +1669,9 @@ static void *lt_prefetch_thread(void *arg)
 	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
 	while (j)
 	{
+		// not while the channel starts: its first pictures need the network
+		// (a look-ahead then delayed them by seconds)
+		while (!play_pic_shown && !lt_pf_interrupt(j)) usleep(50000);
 		for (double t0 = now_seconds(); now_seconds() - t0 < j->delay && !lt_pf_interrupt(j);) usleep(100000);
 		AVDictionary *o = NULL;
 		lt_set_opts(&o, 0);
@@ -2029,7 +2050,7 @@ static void lt_prefetch_start(const lt_tune_t *now)
 		jb->n++;
 	}
 	if (!jb->n) { free(jb); return; }
-	jb->delay = 4.0;
+	jb->delay = 1.0; // after the first picture
 	jb->gen = lt_pf_gen;
 	pthread_mutex_lock(&lt_pf_lock);
 	if (lt_pf_busy)
@@ -2242,6 +2263,11 @@ static int lt_watch(void)
 				preroll_pics = 8;
 				// a stream that stops (no picture for 10 s) is tuned again
 				play_stall_limit = mc.vstream >= 0 ? 10 : 0;
+				// the jump to the scheduled place: a channel key stops it, and it
+				// gives up after 15 s with nothing read (a server that stalls)
+				lt_aborted = 0;
+				play_wait_abort = lt_tune_abort;
+				play_wait_limit = 15;
 				int res = media_play(1);
 				net_log_off();
 				int stalled = play_stalled;
@@ -2258,6 +2284,15 @@ static int lt_watch(void)
 				media_close();
 				av_dict_free(&media_opts);
 				if (res == END_QUIT) return 1;
+				if (lt_aborted)
+				{
+					printf("mediacenter: Live TV: start of CH %d stopped by a key\n", tu.num);
+					lt_fails = 0;
+					int k = lt_tune_keys();
+					if (k == 3) return 1;
+					if (k == 2) return 0;
+					continue;
+				}
 				if (res == END_BACK) return 0;
 				if (res == END_GOTO) { cmd = lt_cmd; lt_fails = 0; }
 				// the stream stopped, or the file ended well before its end (a

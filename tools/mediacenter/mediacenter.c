@@ -696,6 +696,14 @@ static pthread_t rd_main_tid;
 // key pressed while the channel tunes).
 static int (*open_abort)(void);
 
+// Set by who plays (Live TV), for the waits for a packet before the first
+// picture (the jump to the scheduled place): play_wait_abort returns 1 to stop
+// it (a channel key); play_wait_limit, seconds with nothing read before it
+// gives up (0: no limit). play_wait_stop: 1 stopped by the key, 2 by the limit.
+static int (*play_wait_abort)(void);
+static double play_wait_limit;
+static int play_wait_stop;
+
 static int rd_interrupt(void *opaque)
 {
 	(void)opaque;
@@ -802,7 +810,8 @@ static int rd_get(AVPacket *pkt)
 	pthread_mutex_lock(&rd.lock);
 	// waits in steps, noting the buttons pressed meanwhile (the main loop
 	// waits here for the network after a seek and in fast forward)
-	while (!rd.count && !rd.eof && rd_block && rd.on)
+	double w0 = now_seconds();
+	while (!rd.count && !rd.eof && rd_block && rd.on && !play_wait_stop)
 	{
 		struct timespec ts;
 		clock_gettime(CLOCK_REALTIME, &ts);
@@ -810,6 +819,8 @@ static int rd_get(AVPacket *pkt)
 		if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
 		pthread_cond_timedwait(&rd.cond, &rd.lock, &ts);
 		cl_joy_sample();
+		if (play_wait_abort && play_wait_abort()) play_wait_stop = 1;
+		else if (play_wait_limit > 0 && now_seconds() - w0 > play_wait_limit) play_wait_stop = 2;
 	}
 	int r;
 	if (rd.count)
@@ -823,7 +834,7 @@ static int rd_get(AVPacket *pkt)
 		pthread_cond_broadcast(&rd.cond);
 		r = 0;
 	}
-	else r = (rd.eof || !rd.on) ? AVERROR_EOF : 1;
+	else r = (rd.eof || !rd.on || play_wait_stop) ? AVERROR_EOF : 1;
 	pthread_mutex_unlock(&rd.lock);
 	return r;
 }
@@ -3309,10 +3320,14 @@ static int media_play(int in_playlist)
 	cpu_diag(now_seconds(), 1);
 	vt_start();
 	preroll_start();
+	play_wait_stop = 0;
 	// a saved place: started from the key picture before it, as after fast
 	// forward, or the pictures up to the next key one would all be late
 	if (play_from > 0) media_resume(play_from);
 	play_from = -1;
+	// the waits before the first picture end here (the loop reads the keys)
+	play_wait_abort = NULL;
+	play_wait_limit = 0;
 	open_seeked = 0;
 	frames_shown = frames_dropped = 0;
 	draw_convert = draw_present = 0;
@@ -3334,6 +3349,16 @@ static int media_play(int in_playlist)
 	play_stalled = 0;
 	while (!quit_requested)
 	{
+		// the jump to the start place got nothing (play_wait_*): no picture
+		if (play_wait_stop)
+		{
+			if (play_wait_stop == 2)
+			{
+				printf("mediacenter: nothing read at the start place: the stream stopped\n");
+				play_stalled = 1;
+			}
+			break;
+		}
 		double t = now_seconds();
 		double elapsed = t - last;
 		last = t;
@@ -3701,6 +3726,7 @@ static int media_play(int in_playlist)
 	// back to the list (not another track): the rest of the sound in the output goes too
 	if (music_cut && result != END_NEXT && result != END_PREV) aui_silence();
 	exit_question = "Uscire dal Video CD?";
+	play_wait_stop = 0;
 	return quit_requested ? END_QUIT : result;
 }
 
@@ -4996,6 +5022,21 @@ static const char *crt_expected(char *buf, size_t len)
 	}
 	snprintf(buf, len, "%s, filter %s", mode, crt_filter_on() ? "on" : "off");
 	return buf;
+}
+
+// The lines of the 15 kHz output when it is progressive (240p, 288p) and the
+// frame buffer has more: the scaler then leaves lines out, and thin
+// lines drawn in the frame buffer can vanish. 0 otherwise.
+static int crt_out_lines(void)
+{
+	int m = crt_mode_now();
+	if (m == 2) return fb_h > 288 ? 288 : 0;
+	if (m == 4) return fb_h > 240 ? 240 : 0;
+	if (m) return 0;
+	int pal = fb_h == 576 || fb_h == 288 ? 1 : fb_h == 480 || fb_h == 240 ? 0 : -1;
+	int lines = pal == 1 ? 288 : 240;
+	if (fb_h >= 400 || fb_h <= lines) return 0;
+	return lines;
 }
 
 // Sends the settings to the Main; the mode and the filter only when they
