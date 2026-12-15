@@ -857,9 +857,12 @@ static int lt_find(const lt_row *rows, int n, int src, const char *id)
 static int lt_sel_src;
 static char lt_sel_id[64];
 
+static int lt_zap_dir = 1; // way of the last move: the look-ahead prepares that way first
+
 // Moves the selection by d rows (wrap: around the ends). Returns the row.
 static int lt_move(int d, int wrap)
 {
+	if (d == 1 || d == -1) lt_zap_dir = d;
 	static lt_row rows[LT_ROWS_MAX];
 	pthread_mutex_lock(&lt_lock);
 	int n = lt_view(rows, LT_ROWS_MAX);
@@ -1625,39 +1628,52 @@ static void lt_tune_url(const lt_tune_t *tu, char *url, size_t len)
 // server of its item, then its index (hdrcache.c), kept on the card. Zapping
 // there then opens with no index to download. A new tuning stops it (the
 // tuning gets the network).
-static struct { lt_tune_t tu[3]; int n; double delay; } lt_pf;
+// One look-ahead job: what to prepare, and the tuning it belongs to. One
+// worker thread runs them in turn: a job asked for while one still runs (it
+// was told to stop by the new tuning) waits as "pending", so the tuning never
+// waits for it, and two never share the network or the cache.
+typedef struct { lt_tune_t tu[5]; int n; double delay; int gen; char url[8192]; } lt_pf_job;
+static pthread_mutex_t lt_pf_lock = PTHREAD_MUTEX_INITIALIZER;
 static int lt_pf_busy;
+static lt_pf_job *lt_pf_pending;
 static volatile int lt_pf_gen; // +1 at every tuning
-static int lt_pf_mygen;
 
 static int lt_pf_interrupt(void *opaque)
 {
-	(void)opaque;
-	return lt_stop || lt_pf_gen != lt_pf_mygen;
+	const lt_pf_job *j = opaque;
+	return lt_stop || (j && lt_pf_gen != j->gen);
 }
 
 static void *lt_prefetch_thread(void *arg)
 {
-	(void)arg;
+	lt_pf_job *j = arg;
 	// below the picture and the sound in the processor's turns
 	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
-	for (double t0 = now_seconds(); now_seconds() - t0 < lt_pf.delay && !lt_pf_interrupt(NULL);) usleep(100000);
-	AVDictionary *o = NULL;
-	lt_set_opts(&o, 0);
-	av_dict_set(&o, "reconnect", "1", 0);
-	av_dict_set(&o, "reconnect_on_network_error", "1", 0);
-	for (int i = 0; i < lt_pf.n && !lt_pf_interrupt(NULL); i++)
+	while (j)
 	{
-		lt_tune_t *tu = &lt_pf.tu[i];
-		static char url[8192];
-		lt_tune_url(tu, url, sizeof(url));
-		if (hc_disabled() || hc_has(url)) continue;
-		printf("mediacenter: Live TV: look-ahead: index of CH %d (%s)\n", tu->num, tu->title);
-		hc_prefetch(url, o, lt_pf_interrupt, NULL);
+		for (double t0 = now_seconds(); now_seconds() - t0 < j->delay && !lt_pf_interrupt(j);) usleep(100000);
+		AVDictionary *o = NULL;
+		lt_set_opts(&o, 0);
+		av_dict_set(&o, "reconnect", "1", 0);
+		av_dict_set(&o, "reconnect_on_network_error", "1", 0);
+		for (int i = 0; i < j->n && !lt_pf_interrupt(j); i++)
+		{
+			lt_tune_t *tu = &j->tu[i];
+			lt_tune_url(tu, j->url, sizeof(j->url));
+			if (hc_disabled() || hc_has(j->url)) continue;
+			printf("mediacenter: Live TV: look-ahead: index of CH %d (%s)\n", tu->num, tu->title);
+			hc_prefetch(j->url, o, lt_pf_interrupt, j);
+		}
+		av_dict_free(&o);
+		free(j);
+		pthread_mutex_lock(&lt_pf_lock);
+		j = lt_pf_pending;
+		lt_pf_pending = NULL;
+		if (!j) lt_pf_busy = 0;
+		pthread_mutex_unlock(&lt_pf_lock);
 	}
-	av_dict_free(&o);
-	__atomic_store_n(&lt_pf_busy, 0, __ATOMIC_RELEASE);
 	return NULL;
+
 }
 
 // Pluto TV's session (boot): kept for as long as it says.
@@ -1978,37 +1994,62 @@ static int lt_tune_keys(void)
 // the next programme of this one (once the previous look-ahead has ended).
 static void lt_prefetch_start(const lt_tune_t *now)
 {
-	if (__atomic_load_n(&lt_pf_busy, __ATOMIC_ACQUIRE)) return;
+	lt_pf_job *jb = calloc(1, sizeof(*jb));
+	if (!jb) return;
 	static lt_row rows[LT_ROWS_MAX];
-	int src[2] = { 0, 0 };
-	char cid[2][64] = { "", "" };
+	// the way of the last zap first (3 channels), then 1 the other way,
+	// then this channel's next programme
+	int d = lt_zap_dir;
+	const int step[4] = { d, 2 * d, 3 * d, -d };
+	int src[4] = { 0, 0, 0, 0 };
+	char cid[4][64] = { "", "", "", "" };
 	pthread_mutex_lock(&lt_lock);
 	int n = lt_view(rows, LT_ROWS_MAX);
 	int i = lt_find(rows, n, lt_sel_src, lt_sel_id);
 	if (i >= 0 && n > 1)
-		for (int k = 0; k < 2; k++)
+		for (int k = 0; k < 4; k++)
 		{
-			int j = (((i + (k ? -1 : 1)) % n) + n) % n;
+			int j = (((i + step[k]) % n) + n) % n;
+			if (j == i) continue;
 			src[k] = rows[j].ch->src;
 			snprintf(cid[k], sizeof(cid[k]), "%s", rows[j].ch->id);
 		}
 	pthread_mutex_unlock(&lt_lock);
-	lt_pf.n = 0;
-	for (int k = 0; k < 3; k++)
+	jb->n = 0;
+	for (int k = 0; k < 5; k++)
 	{
-		lt_tune_t *tu = &lt_pf.tu[lt_pf.n];
-		int r = k < 2 ? (cid[k][0] ? lt_tune_info(src[k], cid[k], -1, tu) : -1)
+		lt_tune_t *tu = &jb->tu[jb->n];
+		int r = k < 4 ? (cid[k][0] ? lt_tune_info(src[k], cid[k], -1, tu) : -1)
 			: (now->kind != LT_PLUTO ? lt_tune_info(now->src, now->id, now->idx, tu) : -1);
 		if (r || tu->kind == LT_PLUTO || (!tu->aid[0] && strncmp(tu->url, "https://", 8))) continue;
-		if (k == 2 && !strcmp(tu->url, now->url) && !strcmp(tu->aid, now->aid) && !strcmp(tu->afile, now->afile)) continue;
-		lt_pf.n++;
+		int dup = 0;
+		for (int m = 0; m < jb->n; m++) dup |= !strcmp(jb->tu[m].url, tu->url) && !strcmp(jb->tu[m].aid, tu->aid) && !strcmp(jb->tu[m].afile, tu->afile);
+		if (dup) continue;
+		if (k == 4 && !strcmp(tu->url, now->url) && !strcmp(tu->aid, now->aid) && !strcmp(tu->afile, now->afile)) continue;
+		jb->n++;
 	}
-	if (!lt_pf.n) return;
-	lt_pf.delay = 4.0;
-	lt_pf_mygen = lt_pf_gen;
+	if (!jb->n) { free(jb); return; }
+	jb->delay = 4.0;
+	jb->gen = lt_pf_gen;
+	pthread_mutex_lock(&lt_pf_lock);
+	if (lt_pf_busy)
+	{
+		// the running one was told to stop by this tuning: this one follows
+		free(lt_pf_pending);
+		lt_pf_pending = jb;
+		jb = NULL;
+	}
+	else lt_pf_busy = 1;
+	pthread_mutex_unlock(&lt_pf_lock);
+	if (!jb) return;
 	pthread_t th;
-	__atomic_store_n(&lt_pf_busy, 1, __ATOMIC_RELEASE);
-	if (pthread_create(&th, NULL, lt_prefetch_thread, NULL)) __atomic_store_n(&lt_pf_busy, 0, __ATOMIC_RELEASE);
+	if (pthread_create(&th, NULL, lt_prefetch_thread, jb))
+	{
+		free(jb);
+		pthread_mutex_lock(&lt_pf_lock);
+		lt_pf_busy = 0;
+		pthread_mutex_unlock(&lt_pf_lock);
+	}
 	else pthread_detach(th);
 }
 
