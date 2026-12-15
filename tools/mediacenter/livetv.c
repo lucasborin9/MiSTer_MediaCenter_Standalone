@@ -1577,23 +1577,63 @@ static int lt_ia_split(const char *u, char *id, size_t idlen, char *file, size_t
 	return 1;
 }
 
-// The look-ahead: while a channel plays, the servers of what the channels
-// above and below show are asked for in the background (a few seconds after
-// the start, so the picture comes first), and zapping to them skips that.
-static struct { char id[2][160]; double delay; } lt_pf;
+// The address a tuning opens: an item's file on its server; an
+// archive.org/download address whose server is known goes straight to it
+// (archive.org would send there with a redirect).
+static void lt_tune_url(const lt_tune_t *tu, char *url, size_t len)
+{
+	char id[160], file[512];
+	if (tu->aid[0]) lt_archive_url(tu->aid, tu->afile, url, len);
+	else if (lt_ia_split(tu->url, id, sizeof(id), file, sizeof(file)) && lt_archive_known(id))
+		lt_archive_url(id, file, url, len);
+	else snprintf(url, len, "%s", tu->url);
+}
+
+// The look-ahead: while a channel plays, what the channels above and below
+// show (and what comes next on this one) is made ready in the background: the
+// server of its item, then its index (hdrcache.c), kept on the card. Zapping
+// there then opens with no index to download. A new tuning stops it (the
+// tuning gets the network).
+static struct { lt_tune_t tu[3]; int n; double delay; } lt_pf;
 static int lt_pf_busy;
+static volatile int lt_pf_gen; // +1 at every tuning
+static int lt_pf_mygen;
+
+static int lt_pf_interrupt(void *opaque)
+{
+	(void)opaque;
+	return lt_stop || lt_pf_gen != lt_pf_mygen;
+}
 
 static void *lt_prefetch_thread(void *arg)
 {
 	(void)arg;
-	for (double t0 = now_seconds(); now_seconds() - t0 < lt_pf.delay && !lt_stop;) usleep(100000);
-	for (int i = 0; i < 2 && !lt_stop; i++)
+	// below the picture and the sound in the processor's turns
+	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+	for (double t0 = now_seconds(); now_seconds() - t0 < lt_pf.delay && !lt_pf_interrupt(NULL);) usleep(100000);
+	AVDictionary *o = NULL;
+	lt_set_opts(&o, 0);
+	av_dict_set(&o, "reconnect", "1", 0);
+	av_dict_set(&o, "reconnect_on_network_error", "1", 0);
+	for (int i = 0; i < lt_pf.n && !lt_pf_interrupt(NULL); i++)
 	{
-		if (!lt_pf.id[i][0] || lt_archive_known(lt_pf.id[i])) continue;
-		char url[2048];
-		lt_archive_url(lt_pf.id[i], "x", url, sizeof(url));
-		printf("mediacenter: Live TV: look-ahead: server of %s %s\n", lt_pf.id[i], lt_archive_known(lt_pf.id[i]) ? "known" : "not found");
+		lt_tune_t *tu = &lt_pf.tu[i];
+		char id[160], file[512];
+		const char *aid = tu->aid[0] ? tu->aid : lt_ia_split(tu->url, id, sizeof(id), file, sizeof(file)) ? id : NULL;
+		if (aid && !lt_archive_known(aid))
+		{
+			char u[2048];
+			lt_archive_url(aid, "x", u, sizeof(u));
+			printf("mediacenter: Live TV: look-ahead: server of %s %s\n", aid, lt_archive_known(aid) ? "known" : "not found");
+		}
+		if (lt_pf_interrupt(NULL)) break;
+		static char url[8192];
+		lt_tune_url(tu, url, sizeof(url));
+		if (hc_disabled() || hc_has(url)) continue;
+		printf("mediacenter: Live TV: look-ahead: index of CH %d (%s)\n", tu->num, tu->title);
+		hc_prefetch(url, o, lt_pf_interrupt, NULL);
 	}
+	av_dict_free(&o);
 	__atomic_store_n(&lt_pf_busy, 0, __ATOMIC_RELEASE);
 	return NULL;
 }
@@ -1715,7 +1755,9 @@ static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 		return -1;
 	}
 	int best_h = 0, best_bw = 0, best_w = 0, best_fits = 0, sep_audio = 0, drm = 0;
-	char best[2048] = "", best_inf[2048] = "", cur_inf[2048] = "";
+	// the addresses carry the session (jwt, about 3 KB): room for all of it, or
+	// Pluto TV answers 401
+	char best[8192] = "", best_inf[2048] = "", cur_inf[2048] = "";
 	char *media[16];
 	int nmedia = 0;
 	int h = 0, w = 0, bw = 0, ok = 0, pending = 0;
@@ -1789,7 +1831,7 @@ static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 		if (f)
 		{
 			// the sound's line with its address made absolute
-			char uri[2048], abs[2048];
+			static char uri[8192], abs[8192];
 			lt_attr(uri, sizeof(uri), media[pick], "URI");
 			lt_resolve(abs, sizeof(abs), master, uri);
 			const char *u = strstr(media[pick], "URI=\"");
@@ -1910,9 +1952,9 @@ static int lt_tune_keys(void)
 	return 0;
 }
 
-// Starts the look-ahead for the channels above and below the selected one
-// (once the previous one has ended).
-static void lt_prefetch_start(void)
+// Starts the look-ahead for the channels above and below the selected one and
+// the next programme of this one (once the previous look-ahead has ended).
+static void lt_prefetch_start(const lt_tune_t *now)
 {
 	if (__atomic_load_n(&lt_pf_busy, __ATOMIC_ACQUIRE)) return;
 	static lt_row rows[LT_ROWS_MAX];
@@ -1929,19 +1971,19 @@ static void lt_prefetch_start(void)
 			snprintf(cid[k], sizeof(cid[k]), "%s", rows[j].ch->id);
 		}
 	pthread_mutex_unlock(&lt_lock);
-	int any = 0;
-	for (int k = 0; k < 2; k++)
+	lt_pf.n = 0;
+	for (int k = 0; k < 3; k++)
 	{
-		lt_pf.id[k][0] = 0;
-		lt_tune_t tu;
-		char file[512];
-		if (!cid[k][0] || lt_tune_info(src[k], cid[k], -1, &tu) || tu.kind == LT_PLUTO) continue;
-		if (tu.aid[0]) snprintf(lt_pf.id[k], sizeof(lt_pf.id[k]), "%s", tu.aid);
-		else if (!lt_ia_split(tu.url, lt_pf.id[k], sizeof(lt_pf.id[k]), file, sizeof(file))) lt_pf.id[k][0] = 0;
-		if (lt_pf.id[k][0] && !lt_archive_known(lt_pf.id[k])) any = 1;
+		lt_tune_t *tu = &lt_pf.tu[lt_pf.n];
+		int r = k < 2 ? (cid[k][0] ? lt_tune_info(src[k], cid[k], -1, tu) : -1)
+			: (now->kind != LT_PLUTO ? lt_tune_info(now->src, now->id, now->idx, tu) : -1);
+		if (r || tu->kind == LT_PLUTO || (!tu->aid[0] && strncmp(tu->url, "https://", 8))) continue;
+		if (k == 2 && !strcmp(tu->url, now->url) && !strcmp(tu->aid, now->aid) && !strcmp(tu->afile, now->afile)) continue;
+		lt_pf.n++;
 	}
-	if (!any) return;
+	if (!lt_pf.n) return;
 	lt_pf.delay = 4.0;
+	lt_pf_mygen = lt_pf_gen;
 	pthread_t th;
 	__atomic_store_n(&lt_pf_busy, 1, __ATOMIC_RELEASE);
 	if (pthread_create(&th, NULL, lt_prefetch_thread, NULL)) __atomic_store_n(&lt_pf_busy, 0, __ATOMIC_RELEASE);
@@ -2016,18 +2058,14 @@ static int lt_watch(void)
 			lt_main_set = 1;
 			lt_aborted = 0;
 			open_abort = lt_tune_abort;
-			char url[8192], id[160], file[512];
+			static char url[8192];
 			int ok = 1, local = 0;
 			double t_tune = now_seconds();
+			lt_pf_gen++; // the look-ahead stops: the network for this
 			net_log_on();
 			net_sys_report();
 			if (tu.kind == LT_PLUTO) ok = !lt_pluto_url(tu.pluto, url, sizeof(url), &local);
-			else if (tu.aid[0]) lt_archive_url(tu.aid, tu.afile, url, sizeof(url));
-			// an archive.org/download address whose server is known: straight
-			// to it (archive.org would send there with a redirect)
-			else if (lt_ia_split(tu.url, id, sizeof(id), file, sizeof(file)) && lt_archive_known(id))
-				lt_archive_url(id, file, url, sizeof(url));
-			else snprintf(url, sizeof(url), "%s", tu.url);
+			else lt_tune_url(&tu, url, sizeof(url));
 			int opened = 0;
 			if (ok && !lt_aborted)
 			{
@@ -2040,6 +2078,10 @@ static int lt_watch(void)
 				lt_media_opts(tu.kind == LT_PLUTO);
 				if (local) lt_local_opts();
 				media_net = local;
+				// an MP4: its index from the card when kept (hdrcache.c), and the
+				// jump to the scheduled place done by the open
+				media_hc = tu.kind != LT_PLUTO;
+				media_start_at = tu.kind != LT_PLUTO && tu.offset > 1 ? tu.offset : -1;
 				struct timespec cpu0, cpu1;
 				clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu0);
 				double w0 = now_seconds();
@@ -2063,6 +2105,8 @@ static int lt_watch(void)
 					lt_media_opts(0);
 					opened = !media_open(tu.url2);
 				}
+				media_hc = 0;
+				media_start_at = -1;
 				if (opened)
 				{
 					printf("mediacenter: net: opened after %d requests, %lld KB of the file read\n", net_log_reqs, (long long)(net_bytes() / 1024));
@@ -2105,7 +2149,7 @@ static int lt_watch(void)
 				native_retry();
 				native_fb = !mc.audio_only && !getenv("MC_ARMSCALE");
 				play_from = tu.offset > 1 ? tu.offset : -1;
-				lt_prefetch_start();
+				lt_prefetch_start(&tu);
 				// the picture sooner: 8 pictures ready instead of the whole queue
 				preroll_pics = 8;
 				// a stream that stops (no picture for 10 s) is tuned again

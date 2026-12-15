@@ -28,6 +28,8 @@ static double video_aspect = 4.0 / 3.0;
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <utime.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -510,8 +512,14 @@ static int rd_m_on;        // the reading thread's speed is being measured
 static double rd_m_t0;
 static int64_t rd_m_b0;
 
+// hdrcache.c: Live TV's index cache, the reader of the open file
+struct hc_io;
+static struct hc_io *mc_hc;
+static int64_t hc_net_bytes(const struct hc_io *h);
+
 static int64_t net_bytes(void)
 {
+	if (mc_hc) return hc_net_bytes(mc_hc);
 	return mc.fmt && mc.fmt->pb ? mc.fmt->pb->bytes_read : 0;
 }
 
@@ -600,7 +608,13 @@ static void net_log_cb(void *avcl, int level, const char *fmt, va_list vl)
 		av_log_default_callback(avcl, level, fmt, vl);
 		return;
 	}
+	// FFmpeg's finest messages (one per picture of an MP4's index: hundreds of
+	// thousands) are never wanted: formatting them cost seconds of an open
+	if (level > AV_LOG_DEBUG) return;
 	if (!net_log || !pthread_equal(pthread_self(), net_log_tid)) return;
+	const AVClass *cls0 = avcl ? *(const AVClass **)avcl : NULL;
+	if (level > AV_LOG_WARNING && !(cls0 && cls0->class_name && strstr(cls0->class_name, "hls")) &&
+		!strstr(fmt, "request:") && !strstr(fmt, "onnect") && strncmp(fmt, "Opening", 7)) return;
 	char line[2048];
 	vsnprintf(line, sizeof(line), fmt, vl);
 	// warnings (an http error, a playlist refused) and the HLS reader's own
@@ -805,6 +819,15 @@ static int rd_get(AVPacket *pkt)
 	return r;
 }
 
+#include "hdrcache.c"
+
+// Set by Live TV around media_open: the index cache (hdrcache.c) for a network
+// MP4, and the place to start from (the jump done at the open, before the
+// reading thread starts: it reads from there, not from the start).
+static int media_hc;
+static double media_start_at = -1;
+static int open_seeked; // media_open jumped there: the first media_seek does not again
+
 static void media_close(void)
 {
 	rd_end();
@@ -820,6 +843,8 @@ static void media_close(void)
 	acc_close();
 	zcp_close();
 	if (mc.fmt) avformat_close_input(&mc.fmt);
+	hc_close(&mc_hc);
+	open_seeked = 0;
 	free(mc.pend);
 	memset(&mc, 0, sizeof(mc));
 	mc.vstream = mc.astream = -1;
@@ -846,6 +871,11 @@ static int media_open(const char *path)
 		mc.fmt = avformat_alloc_context();
 		rd_main_tid = pthread_self();
 		if (mc.fmt) mc.fmt->interrupt_callback.callback = rd_interrupt;
+		if (mc.fmt && media_hc && !hc_disabled() && (mc_hc = hc_open(path, media_opts, rd_interrupt, NULL)))
+		{
+			mc.fmt->pb = mc_hc->pb;
+			mc.fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+		}
 	}
 	AVDictionary *opts = NULL;
 	if (media_opts) av_dict_copy(&opts, media_opts, 0);
@@ -853,10 +883,13 @@ static int media_open(const char *path)
 	av_dict_free(&opts);
 	if (open_err < 0)
 	{
+		hc_close(&mc_hc);
 		fprintf(stderr, "mediacenter: cannot open %s\n", path);
 		return -1;
 	}
-	if (avformat_find_stream_info(mc.fmt, NULL) < 0)
+	int info_err = avformat_find_stream_info(mc.fmt, NULL);
+	hc_finish(mc_hc, info_err >= 0);
+	if (info_err < 0)
 	{
 		fprintf(stderr, "mediacenter: no stream information in %s\n", path);
 		media_close();
@@ -945,6 +978,15 @@ static int media_open(const char *path)
 	else
 	{
 		printf("mediacenter: %s, audio %s, %.0f s\n", path, avcodec_get_name(mc.adec->codec_id), mc.duration);
+	}
+	// Live TV: straight to the scheduled place, before the reading thread
+	// starts (it would read the start of the file, and be stopped for the jump)
+	if (media_start_at > 0 && rd_is_net(path) && !media_io && mc.duration > 0)
+	{
+		double t = media_start_at;
+		if (t > mc.duration - 0.5) t = mc.duration - 0.5;
+		int64_t target = (int64_t)((t + mc.start) * AV_TIME_BASE);
+		if (avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD) >= 0) open_seeked = 1;
 	}
 	if (rd_is_net(path) && !media_io) rd_start();
 	return 0;
@@ -3034,9 +3076,14 @@ static void media_seek(double t)
 	if (t < 0) t = 0;
 	int64_t target = (int64_t)((t + mc.start) * AV_TIME_BASE);
 	int was_rd = rd.on;
-	rd_end();
-	avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD);
-	if (was_rd) rd_start();
+	// the open already jumped there (Live TV): the reading thread reads from it
+	if (open_seeked) open_seeked = 0;
+	else
+	{
+		rd_end();
+		avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD);
+		if (was_rd) rd_start();
+	}
 	if (vt.on) vt_stop_and_lock();
 	if (mc.vdec) avcodec_flush_buffers(mc.vdec);
 	if (mc.adec) avcodec_flush_buffers(mc.adec);
@@ -3256,6 +3303,7 @@ static int media_play(int in_playlist)
 	// forward, or the pictures up to the next key one would all be late
 	if (play_from > 0) media_resume(play_from);
 	play_from = -1;
+	open_seeked = 0;
 	frames_shown = frames_dropped = 0;
 	draw_convert = draw_present = 0;
 	draw_count = 0;

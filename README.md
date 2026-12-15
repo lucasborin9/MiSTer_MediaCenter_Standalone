@@ -94,7 +94,7 @@ In the guide: up/down choose a channel, left/right or L/R turn a page, **A** wat
 
 The guide is kept in `/media/fat/linux/mmc_livetv/`, so it shows at once next time. It needs the network and the right time on the MiSTer (network time sets it). These services have no official interface for other players: a channel may stop working, Pluto TV is only available in some countries, and its channels carry today's adverts. Only the player is involved: the core and the FPGA are unchanged.
 
-Options in `mediacenter.ini`: `MC_LIVETV=0` hides it; `MC_LIVETV_BACKWHEN=0`, `MC_LIVETV_SPELUNKR=0`, `MC_LIVETV_PLUTO=0` leave a service out; `MC_LIVETV_ADS=0` skips Back When's vintage commercials; `MC_TLS_VERIFY=0` turns off the check of the servers' certificates.
+Options in `mediacenter.ini`: `MC_LIVETV=0` hides it; `MC_LIVETV_BACKWHEN=0`, `MC_LIVETV_SPELUNKR=0`, `MC_LIVETV_PLUTO=0` leave a service out; `MC_LIVETV_ADS=0` skips Back When's vintage commercials; `MC_TLS_VERIFY=0` turns off the check of the servers' certificates. The index of each Internet Archive file played (and of the channels next to the one playing) is kept in `/media/fat/linux/mmc_livetv/hdr/` (at most 320 MB, the oldest go first), so tuning back to it starts sooner; `MC_LIVETV_HDRCACHE=0` turns this off.
 
 ## Limits
 
