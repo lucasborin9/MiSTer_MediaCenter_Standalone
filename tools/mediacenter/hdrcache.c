@@ -18,6 +18,8 @@
 // it, at that offset (one connection instead of one at 0 and one for the
 // jump). Included in mediacenter.c (rd_interrupt, media_opts).
 
+#include <ctype.h>
+
 #define HC_DIR "/media/fat/linux/mmc_livetv/hdr"
 #define HC_MAGIC "MMCHC001"
 #define HC_MAX_ENTRY (40LL << 20)    // one file's kept bytes
