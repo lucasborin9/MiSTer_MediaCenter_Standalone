@@ -712,7 +712,7 @@ static int rd_interrupt(void *opaque)
 		cl_joy_sample();
 		if (open_abort && open_abort()) return 1;
 	}
-	return rd.stop;
+	return rd.stop || quit_requested;
 }
 
 static void *rd_thread(void *arg)
@@ -811,7 +811,7 @@ static int rd_get(AVPacket *pkt)
 	// waits in steps, noting the buttons pressed meanwhile (the main loop
 	// waits here for the network after a seek and in fast forward)
 	double w0 = now_seconds();
-	while (!rd.count && !rd.eof && rd_block && rd.on && !play_wait_stop)
+	while (!rd.count && !rd.eof && rd_block && rd.on && !play_wait_stop && !quit_requested)
 	{
 		struct timespec ts;
 		clock_gettime(CLOCK_REALTIME, &ts);
@@ -834,7 +834,7 @@ static int rd_get(AVPacket *pkt)
 		pthread_cond_broadcast(&rd.cond);
 		r = 0;
 	}
-	else r = (rd.eof || !rd.on || play_wait_stop) ? AVERROR_EOF : 1;
+	else r = (rd.eof || !rd.on || play_wait_stop || quit_requested) ? AVERROR_EOF : 1;
 	pthread_mutex_unlock(&rd.lock);
 	return r;
 }
@@ -6447,6 +6447,7 @@ int main(int argc, char *argv[])
 	// the controller and the keyboard from the core
 	if (cl_init()) return 1;
 	input_hook = cl_input;
+	cl_guard_start();
 #endif
 	if (fb_open_pages(0))
 	{

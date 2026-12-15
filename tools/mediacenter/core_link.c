@@ -221,6 +221,7 @@ static void cl_poll(void)
 static uint32_t cl_joy_old;
 static uint32_t cl_ps2_old = ~0u;
 static uint32_t cl_joy_new;        // presses not given out yet
+static volatile unsigned cl_x_given; // X / Tab handed to the player (cl_input; cl_guard_thread)
 
 static int cl_ps2_code(uint32_t k)
 {
@@ -310,6 +311,7 @@ static int cl_input(double now)
 		if (cl_joy_new & (1u << i))
 		{
 			cl_joy_new &= ~(1u << i);
+			if (i == 6) cl_x_given++;
 			fprintf(stderr, "mediacenter: joy %d -> key %d\n", i, keys[i]);
 			return keys[i];
 		}
@@ -324,6 +326,7 @@ static int cl_input(double now)
 		if (code)
 		{
 			fprintf(stderr, "mediacenter: ps2 %03x -> key %d\n", k & 0x1FF, code);
+			if (code == KEY_TAB) cl_x_given++;
 			return code;
 		}
 	}
@@ -421,4 +424,60 @@ static void cl_exit(void)
 			close(fd);
 		}
 	}
+}
+
+// X always leaves. Every wait of the player reads the keys, but a wait that
+// forgot to (a server that stalls, a drive that hangs) must not leave the
+// user without a way out: this thread watches X (and Tab on the keyboard)
+// itself. When X is pressed and the player has not taken it within
+// CL_GUARD_WAIT seconds, it asks the player to quit (no question: it is
+// stuck); if the player still runs CL_GUARD_HARD seconds later, the thread
+// loads the menu and ends the program itself.
+#define CL_GUARD_WAIT 6.0
+#define CL_GUARD_HARD 4.0
+
+static void *cl_guard_thread(void *arg)
+{
+	(void)arg;
+	uint32_t joy_old = 0, ps2_old = ~0u;
+	double pressed = 0, asked = 0;
+	unsigned given0 = 0;
+	for (;;)
+	{
+		usleep(50000);
+		if (!cl_w || cl_w[16] != CL_MAGIC_OUT) continue;
+		double t = now_seconds();
+		uint32_t joy = cl_w[18];
+		int x = (joy & ~joy_old & (1u << 6)) != 0;
+		joy_old = joy;
+		uint32_t k = cl_w[19] & 0x7FF;
+		if (ps2_old != ~0u && k != ps2_old && ((k >> 9) & 1) && (k & 0x1FF) == 0x0D) x = 1;
+		ps2_old = k;
+		if (x && !pressed)
+		{
+			pressed = t;
+			given0 = cl_x_given;
+		}
+		if (pressed && cl_x_given != given0) pressed = 0; // the player took it
+		if (pressed && !asked && t - pressed > CL_GUARD_WAIT)
+		{
+			fprintf(stderr, "mediacenter: X not answered for %.0f s: the player is stuck, leaving\n", CL_GUARD_WAIT);
+			quit_requested = 1;
+			asked = t;
+		}
+		if (asked && t - asked > CL_GUARD_HARD)
+		{
+			fprintf(stderr, "mediacenter: still stuck, the menu is loaded and the player ends\n");
+			console_release();
+			cl_exit();
+			_exit(0);
+		}
+	}
+	return NULL;
+}
+
+static void cl_guard_start(void)
+{
+	pthread_t th;
+	if (!pthread_create(&th, NULL, cl_guard_thread, NULL)) pthread_detach(th);
 }
