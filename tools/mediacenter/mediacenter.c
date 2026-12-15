@@ -492,6 +492,105 @@ static struct
 	int slow;          // reads over 100 ms in the thread (the 10 s diagnostic)
 	double worst;
 } rd;
+
+// Network timing in the log (Live TV tuning: to see where the time goes).
+// FFmpeg tells of each connection (tcp) and request (http, with the byte it
+// starts from) at its debug levels; while net_log is on they are written,
+// from the thread that opens only, with the time since net_log_on and the
+// bytes the file has given so far. Then the reading thread's first fill is
+// measured: its speed on one connection.
+static volatile int net_log;
+static double net_log_t0;
+static pthread_t net_log_tid;
+static int net_log_reqs;
+static int rd_m_on;        // the reading thread's speed is being measured
+static double rd_m_t0;
+static int64_t rd_m_b0;
+
+static int64_t net_bytes(void)
+{
+	return mc.fmt && mc.fmt->pb ? mc.fmt->pb->bytes_read : 0;
+}
+
+static void net_log_on(void)
+{
+	net_log_t0 = now_seconds();
+	net_log_tid = pthread_self();
+	net_log_reqs = 0;
+	rd_m_on = 0;
+	net_log = 1;
+	av_log_set_level(AV_LOG_DEBUG);
+}
+
+static void net_log_off(void)
+{
+	if (!net_log) return;
+	net_log = 0;
+	rd_m_on = 0;
+	av_log_set_level(AV_LOG_ERROR);
+}
+
+// Copies the value of a header line ("Host: ") of an http request.
+static void net_hdr(const char *req, const char *name, char *out, size_t len)
+{
+	out[0] = 0;
+	const char *p = strstr(req, name);
+	if (!p) return;
+	p += strlen(name);
+	size_t n = strcspn(p, "\r\n");
+	if (n >= len) n = len - 1;
+	memcpy(out, p, n);
+	out[n] = 0;
+}
+
+static void net_log_cb(void *avcl, int level, const char *fmt, va_list vl)
+{
+	if (level <= AV_LOG_ERROR)
+	{
+		av_log_default_callback(avcl, level, fmt, vl);
+		return;
+	}
+	if (!net_log || !pthread_equal(pthread_self(), net_log_tid)) return;
+	char line[2048];
+	vsnprintf(line, sizeof(line), fmt, vl);
+	double t = now_seconds() - net_log_t0;
+	long long kb = (long long)(net_bytes() / 1024);
+	if (!strncmp(line, "request: ", 9))
+	{
+		char host[128], range[64];
+		net_hdr(line, "Host: ", host, sizeof(host));
+		net_hdr(line, "Range: bytes=", range, sizeof(range));
+		net_log_reqs++;
+		printf("mediacenter: net +%.2f s: request %d to %s from byte %s (file read so far %lld KB)\n",
+			t, net_log_reqs, host, range[0] ? range : "0", kb);
+	}
+	else if (strstr(line, "connection attempt") || strstr(line, "onnected to") || strstr(line, "ailed to connect"))
+	{
+		line[strcspn(line, "\r\n")] = 0;
+		printf("mediacenter: net +%.2f s: %s\n", t, line);
+	}
+	else if (!strncmp(line, "Opening '", 9))
+	{
+		// HLS (Pluto TV): its playlists and segments, without the query
+		line[strcspn(line, "?\r\n")] = 0;
+		if (strlen(line) > 140) strcpy(line + 137, "...");
+		printf("mediacenter: net +%.2f s: %s\n", t, line);
+	}
+}
+
+// In the reading thread, with rd.lock held: its first fill ends (queue full,
+// end of the stream, or 15 s).
+static void rd_measure(int ended)
+{
+	if (!rd_m_on) return;
+	double d = now_seconds() - rd_m_t0;
+	if (!ended && d < 15 && rd.count < RD_LIMIT && rd.bytes < RD_BYTES) return;
+	double kb = (net_bytes() - rd_m_b0) / 1024.0;
+	if (d > 0.01)
+		printf("mediacenter: net: reading thread read %.0f KB in %.2f s = %.2f Mbit/s on one connection (%s)\n",
+			kb, d, kb * 8.0 / 1024.0 / d, ended ? "the stream ended" : d >= 15 ? "15 s" : "read-ahead full");
+	net_log_off();
+}
 static int rd_block = 1;   // decode_step waits for a packet (0: in fill, returns at once)
 static int rd_starved;     // fill: the queue was empty
 
@@ -552,6 +651,7 @@ static void *rd_thread(void *arg)
 		if (r < 0)
 		{
 			if (!rd.stop) rd.eof = 1;
+			if (!rd.stop) rd_measure(1);
 			pthread_cond_broadcast(&rd.cond);
 			pthread_mutex_unlock(&rd.lock);
 			av_packet_free(&p);
@@ -560,6 +660,7 @@ static void *rd_thread(void *arg)
 		rd.q[(rd.head + rd.count) % RD_MAX] = p;
 		rd.count++;
 		rd.bytes += p->size;
+		rd_measure(0);
 		pthread_cond_broadcast(&rd.cond);
 		pthread_mutex_unlock(&rd.lock);
 	}
@@ -577,6 +678,14 @@ static void rd_start(void)
 	rd.stop = rd.eof = 0;
 	rd.head = rd.count = 0;
 	rd.bytes = 0;
+	// HLS (Pluto TV): the bytes counted are the playlist's, not the video's
+	if (net_log && mc.fmt && mc.fmt->iformat && strstr(mc.fmt->iformat->name, "hls")) net_log_off();
+	if (net_log)
+	{
+		rd_m_on = 1;
+		rd_m_t0 = now_seconds();
+		rd_m_b0 = net_bytes();
+	}
 	if (!pthread_create(&rd.thread, NULL, rd_thread, NULL)) rd.on = 1;
 	else printf("mediacenter: reading thread not started, the main loop reads\n");
 }
@@ -6093,6 +6202,7 @@ int main(int argc, char *argv[])
 	signal(SIGPIPE, SIG_IGN);
 	av_log_set_level(AV_LOG_ERROR);
 	mc.vstream = mc.astream = -1;
+	av_log_set_callback(net_log_cb);
 
 	const char *arg = argc > 1 ? argv[1] : NULL;
 

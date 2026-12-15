@@ -1967,6 +1967,7 @@ static int lt_watch(void)
 			char url[8192], id[160], file[512];
 			int ok = 1, local = 0;
 			double t_tune = now_seconds();
+			net_log_on();
 			if (tu.kind == LT_PLUTO) ok = !lt_pluto_url(tu.pluto, url, sizeof(url), &local);
 			else if (tu.aid[0]) lt_archive_url(tu.aid, tu.afile, url, sizeof(url));
 			// an archive.org/download address whose server is known: straight
@@ -1982,7 +1983,7 @@ static int lt_watch(void)
 				open_abort = lt_tune_abort;
 				char shown[160];
 				lt_log_url(shown, sizeof(shown), url);
-				printf("mediacenter: Live TV: CH %d %s: %s at %.0f s (%s)\n", tu.num, tu.name, tu.title, tu.offset, shown);
+				printf("mediacenter: Live TV: CH %d %s: %s at %.0f s (%s), address ready in %.2f s\n", tu.num, tu.name, tu.title, tu.offset, shown, now_seconds() - t_tune);
 				lt_media_opts(tu.kind == LT_PLUTO);
 				if (local) lt_local_opts();
 				media_net = local;
@@ -2003,10 +2004,12 @@ static int lt_watch(void)
 					lt_media_opts(0);
 					opened = !media_open(tu.url2);
 				}
+				if (opened) printf("mediacenter: net: opened after %d requests, %lld KB of the file read\n", net_log_reqs, (long long)(net_bytes() / 1024));
 				if (!opened) av_dict_free(&media_opts);
 			}
 			open_abort = NULL;
 			lt_main_set = 0;
+			if (!opened || lt_aborted) net_log_off();
 			if (lt_aborted)
 			{
 				printf("mediacenter: Live TV: tuning of CH %d stopped by a key\n", tu.num);
@@ -2045,6 +2048,7 @@ static int lt_watch(void)
 				// a stream that stops (no picture for 10 s) is tuned again
 				play_stall_limit = mc.vstream >= 0 ? 10 : 0;
 				int res = media_play(1);
+				net_log_off();
 				int stalled = play_stalled;
 				play_stall_limit = 0;
 				play_stalled = 0;
