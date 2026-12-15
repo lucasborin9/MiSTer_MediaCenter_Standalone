@@ -8,9 +8,10 @@
   - **Pluto TV**: live channels, at DVD size at most (only in the countries where Pluto TV is available).
 
   A guide in the style of a 1990s cable TV guide shows what's on now and next. Tuning joins the programme already under way. While watching, up/down or ZL/ZR change channel, any button shows a channel banner at the top (programme, minutes left, what's next, the clock) and B goes back to the guide. See README → Live TV.
-- **Quick tuning:** the index of each Internet Archive file played is kept on the SD card, so coming back to a channel takes well under a second to open. The channels above and below are prepared while you watch, so zapping to them is quick too. Pluto TV opens only the stream it plays, in about 2–3 s. A channel whose stream stops, or ends before its time, is tuned again by itself.
+- **Quick tuning:** the index of each Internet Archive file played is kept on the SD card, so coming back to a channel takes well under a second to open. The next channels in the direction you zap are prepared while you watch, so zapping to them is quick too. Pluto TV opens only the stream it plays, in about 2–3 s. A channel whose stream stops, or ends before its time, is tuned again by itself.
 - **Small videos smooth:** pictures narrower than 640 (480x360, 512x384) or of fewer than 400 lines (640x360) are enlarged while copied and go to the screen through the FPGA's colour conversion instead of the ARM's, so no pictures are lost.
 - **https:** the player reads https, so Jellyfin over https works too.
+- **X always leaves:** if the player ever stops answering (a server that stalls, a drive that hangs), pressing X still gets you out: after 6 s without an answer the player closes and the MiSTer menu comes back, with no need to reboot.
 
 Some Live TV channels take longer to tune or don't open: the Internet Archive serves the files, and some of its servers are slow or refuse a file at times. These services have no official interface for other players, so a channel may stop working.
 
