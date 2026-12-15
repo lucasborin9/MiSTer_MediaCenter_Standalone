@@ -505,6 +505,13 @@ static struct
 // bytes the file has given so far. Then the reading thread's first fill is
 // measured: its speed on one connection.
 static volatile int net_log;
+// The network timing lines are written only with MC_NET_LOG=1 (diagnostic).
+static int net_diag(void)
+{
+	static int v = -1;
+	if (v < 0) { const char *e = getenv("MC_NET_LOG"); v = e && atoi(e) > 0; }
+	return v;
+}
 static double net_log_t0;
 static pthread_t net_log_tid;
 static int net_log_reqs;
@@ -525,6 +532,7 @@ static int64_t net_bytes(void)
 
 static void net_log_on(void)
 {
+	if (!net_diag()) return;
 	net_log_t0 = now_seconds();
 	net_log_tid = pthread_self();
 	net_log_reqs = 0;
@@ -559,7 +567,7 @@ static void net_hdr(const char *req, const char *name, char *out, size_t len)
 static void net_sys_report(void)
 {
 	static int done;
-	if (done) return;
+	if (done || !net_diag()) return;
 	done = 1;
 	static const char *const files[] = {
 		"/proc/sys/net/ipv4/tcp_rmem", "/proc/sys/net/core/rmem_max",
@@ -584,6 +592,7 @@ static void net_sys_report(void)
 // scaling and the receive buffer the kernel gives it.
 static void net_tcp_report(const char *when)
 {
+	if (!net_diag()) return;
 	for (int fd = 3; fd < 256; fd++)
 	{
 		struct tcp_info ti;
@@ -1206,6 +1215,7 @@ static struct
 // Pictures the start waits for, when fewer than the queue (Live TV: the
 // picture sooner; the queue fills while it plays). 0: the whole queue.
 static int preroll_pics;
+static volatile int play_pic_shown; // set when the first pictures are ready (Live TV look-ahead waits for it)
 
 // Live TV: playback ends (play_stalled set) when no picture has been shown
 // for this many seconds while playing: a stream that broke stays black
@@ -3491,6 +3501,7 @@ static int media_play(int in_playlist)
 				if (ready >= (preroll_pics > 0 && preroll_pics < vq_depth() ? preroll_pics : vq_depth()) || full || t - preroll_t0 > MC_PREROLL || mc.eof || !vt.on)
 				{
 					preroll = 0;
+					play_pic_shown = 1;
 					if (dd.on) printf("mediacenter: diag start: %d pictures ready after %.0f ms\n", ready, 1000 * (t - preroll_t0));
 				}
 			}

@@ -115,7 +115,7 @@ MMC_Core plays video with the DE10-Nano's ARM, two Cortex-A9 cores at 800 MHz. T
 
 ## Reporting a problem
 
-Open an [Issue](../../issues) with what you did, the video output you use and these files, copied before switching off (`/tmp` is cleared at every restart): `/tmp/mmc_core.log` and `/tmp/mmc_core_helper.log`.
+Open an [Issue](../../issues) with what you did, the video output you use and these files, copied before switching off (`/tmp` is cleared at every restart): `/tmp/mmc_core.log` and `/tmp/mmc_core_helper.log`. For a Live TV channel that tunes slowly, add `MC_NET_LOG=1` to `mediacenter.ini` first: the log then shows each connection and request while tuning.
 
 ## For developers
 

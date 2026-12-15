@@ -115,7 +115,7 @@ O MMC_Core toca vídeo com o ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz
 
 ## Relatar um problema
 
-Abra uma [Issue](../../issues) com o que você fez, a saída de vídeo que usa e estes arquivos, copiados antes de desligar (o `/tmp` é apagado a cada reinício): `/tmp/mmc_core.log` e `/tmp/mmc_core_helper.log`.
+Abra uma [Issue](../../issues) com o que você fez, a saída de vídeo que usa e estes arquivos, copiados antes de desligar (o `/tmp` é apagado a cada reinício): `/tmp/mmc_core.log` e `/tmp/mmc_core_helper.log`. Para um canal do Live TV que demora a sintonizar, adicione antes `MC_NET_LOG=1` ao `mediacenter.ini`: o log mostra então cada conexão e pedido durante a sintonia.
 
 ## Para desenvolvedores
 

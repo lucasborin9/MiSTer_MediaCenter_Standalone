@@ -237,6 +237,7 @@ static char lt_cookies[4096];
 // carries the session key), to see why FFmpeg finds nothing in it.
 static void lt_dump_list(const char *path)
 {
+	if (!net_diag()) return;
 	FILE *f = fopen(path, "r");
 	if (!f) return;
 	char line[4096];
@@ -1640,6 +1641,8 @@ static void *lt_prefetch_thread(void *arg)
 	(void)arg;
 	// below the picture and the sound in the processor's turns
 	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+	// not while the channel fills its start: it would share the network with it
+	for (double t0 = now_seconds(); !play_pic_shown && now_seconds() - t0 < 30 && !lt_pf_interrupt(NULL);) usleep(100000);
 	for (double t0 = now_seconds(); now_seconds() - t0 < lt_pf.delay && !lt_pf_interrupt(NULL);) usleep(100000);
 	AVDictionary *o = NULL;
 	lt_set_opts(&o, 0);
@@ -1767,7 +1770,7 @@ static int lt_pluto_url(const char *chid, char *url, size_t len, int *local)
 	lt_get_cookies = 1;
 	char *text = lt_get(master, 0, 1 << 20, NULL);
 	lt_get_cookies = 0;
-	printf("mediacenter: Live TV: Pluto TV master playlist %s cookies (%d bytes)\n", lt_cookies[0] ? "set" : "set no", (int)strlen(lt_cookies));
+	if (net_diag()) printf("mediacenter: Live TV: Pluto TV master playlist %s cookies (%d bytes)\n", lt_cookies[0] ? "set" : "set no", (int)strlen(lt_cookies));
 	if (!text || strncmp(text, "#EXTM3U", 7))
 	{
 		free(text);
@@ -2108,7 +2111,7 @@ static int lt_watch(void)
 				double w0 = now_seconds();
 				opened = !media_open(url);
 				clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1);
-				printf("mediacenter: net: the open took %.1f s, of which %.1f s of CPU work on this thread\n", now_seconds() - w0,
+				if (net_diag()) printf("mediacenter: net: the open took %.1f s, of which %.1f s of CPU work on this thread\n", now_seconds() - w0,
 					(cpu1.tv_sec - cpu0.tv_sec) + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e9);
 				media_net = 0;
 				printf("mediacenter: Live TV: CH %d %s in %.1f s\n", tu.num, opened ? "opened" : "not opened", now_seconds() - t_tune);
@@ -2154,7 +2157,7 @@ static int lt_watch(void)
 				media_start_at = -1;
 				if (opened)
 				{
-					printf("mediacenter: net: opened after %d requests, %lld KB of the file read\n", net_log_reqs, (long long)(net_bytes() / 1024));
+					if (net_diag()) printf("mediacenter: net: opened after %d requests, %lld KB of the file read\n", net_log_reqs, (long long)(net_bytes() / 1024));
 					net_tcp_report("opened");
 				}
 				if (!opened) av_dict_free(&media_opts);
@@ -2194,6 +2197,7 @@ static int lt_watch(void)
 				native_retry();
 				native_fb = !mc.audio_only && !getenv("MC_ARMSCALE");
 				play_from = tu.offset > 1 ? tu.offset : -1;
+				play_pic_shown = 0;
 				lt_prefetch_start(&tu);
 				// the picture sooner: 8 pictures ready instead of the whole queue
 				preroll_pics = 8;
