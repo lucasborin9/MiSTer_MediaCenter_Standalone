@@ -1482,9 +1482,9 @@ static int lt_no_signal(const lt_tune_t *tu, const char *state, double secs)
 // --- Internet Archive and Pluto TV --------------------------------------------
 
 // The file of an Internet Archive item on its server (that address answers
-// ranges; archive.org/download/ goes there through a redirect): asked with
-// the metadata API, kept for the next time. The tuning and the look-ahead
-// (lt_prefetch) both use it: the kept servers are under a lock.
+// ranges; archive.org/download/ goes there through a redirect). The server is
+// learnt from that redirect and kept for the next time. The tuning and the
+// look-ahead (lt_prefetch) both use it: the kept servers are under a lock.
 static struct { char id[160], host[96], dir[256]; } lt_ia_known[64];
 static int lt_ia_next;
 static pthread_mutex_t lt_ia_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1504,11 +1504,54 @@ static int lt_archive_known(const char *id)
 	return k >= 0;
 }
 
-static void lt_archive_url(const char *id, const char *file, char *url, size_t len)
+static void lt_ia_forget(const char *id)
+{
+	pthread_mutex_lock(&lt_ia_lock);
+	int k = lt_ia_find(id);
+	if (k >= 0) lt_ia_known[k].id[0] = 0;
+	pthread_mutex_unlock(&lt_ia_lock);
+}
+
+// https://<server>.archive.org/<n>/items/<id>/<file>, where a redirect led
+// (hdrcache.c tells it): the server of that item kept
+static void lt_ia_learn(const char *loc)
+{
+	const char *h = loc + 8, *slash = strchr(h, '/'), *dom = ".archive.org";
+	size_t dl = strlen(dom);
+	if (strncmp(loc, "https://", 8) || !slash) return;
+	size_t hl = (size_t)(slash - h);
+	if (hl <= dl || hl >= 96 || strncmp(slash - dl, dom, dl)) return;
+	const char *it = strstr(slash, "/items/");
+	if (!it) return;
+	const char *id = it + 7, *ide = strchr(id, '/');
+	if (!ide || ide == id || (size_t)(ide - id) >= 160 || (size_t)(ide - slash) >= 256) return;
+	char sid[160];
+	snprintf(sid, sizeof(sid), "%.*s", (int)(ide - id), id);
+	pthread_mutex_lock(&lt_ia_lock);
+	int k = lt_ia_find(sid);
+	if (k < 0)
+	{
+		k = lt_ia_next;
+		lt_ia_next = (lt_ia_next + 1) % 64;
+	}
+	snprintf(lt_ia_known[k].id, sizeof(lt_ia_known[k].id), "%s", sid);
+	snprintf(lt_ia_known[k].host, sizeof(lt_ia_known[k].host), "%.*s", (int)hl, h);
+	snprintf(lt_ia_known[k].dir, sizeof(lt_ia_known[k].dir), "%.*s", (int)(ide - slash), slash);
+	pthread_mutex_unlock(&lt_ia_lock);
+}
+
+static void lt_download_url(const char *id, const char *file, char *url, size_t len)
 {
 	char pid[480], pfile[1536];
 	lt_pct(pid, sizeof(pid), id, 0);
 	lt_pct(pfile, sizeof(pfile), file, 1);
+	snprintf(url, len, "https://archive.org/download/%s/%s", pid, pfile);
+}
+
+// Its server when known, else archive.org/download (one redirect, which
+// teaches the server)
+static void lt_archive_url(const char *id, const char *file, char *url, size_t len)
+{
 	char host[96] = "", dir[256] = "";
 	pthread_mutex_lock(&lt_ia_lock);
 	int k = lt_ia_find(id);
@@ -1520,46 +1563,32 @@ static void lt_archive_url(const char *id, const char *file, char *url, size_t l
 	pthread_mutex_unlock(&lt_ia_lock);
 	if (k < 0)
 	{
-		char q[600];
-		snprintf(q, sizeof(q), "https://archive.org/metadata/%s/d1", pid);
-		char *t = lt_get(q, 0, 1 << 16, NULL);
-		jv *v = jv_parse(t);
-		jf_ascii(host, sizeof(host), jv_str(v, "result"));
-		jv_free(v);
-		free(t);
-		snprintf(q, sizeof(q), "https://archive.org/metadata/%s/dir", pid);
-		t = host[0] ? lt_get(q, 0, 1 << 16, NULL) : NULL;
-		v = jv_parse(t);
-		snprintf(dir, sizeof(dir), "%s", jv_str(v, "result"));
-		jv_free(v);
-		free(t);
-		if (host[0] && dir[0] == '/' && !strchr(host, '/'))
-		{
-			pthread_mutex_lock(&lt_ia_lock);
-			if (lt_ia_find(id) < 0)
-			{
-				k = lt_ia_next;
-				lt_ia_next = (lt_ia_next + 1) % 64;
-				snprintf(lt_ia_known[k].id, sizeof(lt_ia_known[k].id), "%s", id);
-				snprintf(lt_ia_known[k].host, sizeof(lt_ia_known[k].host), "%s", host);
-				snprintf(lt_ia_known[k].dir, sizeof(lt_ia_known[k].dir), "%s", dir);
-			}
-			k = 1;
-			pthread_mutex_unlock(&lt_ia_lock);
-		}
+		lt_download_url(id, file, url, len);
+		return;
 	}
-	if (k >= 0) snprintf(url, len, "https://%s%s/%s", host, dir, pfile);
-	else snprintf(url, len, "https://archive.org/download/%s/%s", pid, pfile);
+	char pfile[1536];
+	lt_pct(pfile, sizeof(pfile), file, 1);
+	snprintf(url, len, "https://%s%s/%s", host, dir, pfile);
 }
 
-// An archive.org/download/<id>/<file> address split into its item and file
-// (the file decoded). Returns 1 when it is one.
+// An archive.org/download/<id>/<file> address, or a server's
+// https://<server>.archive.org/<n>/items/<id>/<file>, split into its item and
+// file (the file decoded). Returns 1 when it is one.
 static int lt_ia_split(const char *u, char *id, size_t idlen, char *file, size_t flen)
 {
-	const char *pre = "https://archive.org/download/";
+	const char *pre = "https://archive.org/download/", *s;
 	size_t n = strlen(pre);
-	if (strncmp(u, pre, n)) return 0;
-	const char *s = u + n, *slash = strchr(s, '/');
+	if (!strncmp(u, pre, n)) s = u + n;
+	else
+	{
+		const char *h = u + 8, *hs = strchr(h, '/'), *dom = ".archive.org";
+		size_t dl = strlen(dom);
+		if (strncmp(u, "https://", 8) || !hs || (size_t)(hs - h) <= dl || strncmp(hs - dl, dom, dl)) return 0;
+		const char *it = strstr(hs, "/items/");
+		if (!it) return 0;
+		s = it + 7;
+	}
+	const char *slash = strchr(s, '/');
 	if (!slash || slash == s || !slash[1] || strchr(u, '?')) return 0;
 	snprintf(id, idlen, "%.*s", (int)(slash - s), s);
 	size_t o = 0;
@@ -1583,6 +1612,7 @@ static int lt_ia_split(const char *u, char *id, size_t idlen, char *file, size_t
 static void lt_tune_url(const lt_tune_t *tu, char *url, size_t len)
 {
 	char id[160], file[512];
+	hc_location_cb = lt_ia_learn;
 	if (tu->aid[0]) lt_archive_url(tu->aid, tu->afile, url, len);
 	else if (lt_ia_split(tu->url, id, sizeof(id), file, sizeof(file)) && lt_archive_known(id))
 		lt_archive_url(id, file, url, len);
@@ -1618,15 +1648,6 @@ static void *lt_prefetch_thread(void *arg)
 	for (int i = 0; i < lt_pf.n && !lt_pf_interrupt(NULL); i++)
 	{
 		lt_tune_t *tu = &lt_pf.tu[i];
-		char id[160], file[512];
-		const char *aid = tu->aid[0] ? tu->aid : lt_ia_split(tu->url, id, sizeof(id), file, sizeof(file)) ? id : NULL;
-		if (aid && !lt_archive_known(aid))
-		{
-			char u[2048];
-			lt_archive_url(aid, "x", u, sizeof(u));
-			printf("mediacenter: Live TV: look-ahead: server of %s %s\n", aid, lt_archive_known(aid) ? "known" : "not found");
-		}
-		if (lt_pf_interrupt(NULL)) break;
 		static char url[8192];
 		lt_tune_url(tu, url, sizeof(url));
 		if (hc_disabled() || hc_has(url)) continue;
@@ -2104,6 +2125,30 @@ static int lt_watch(void)
 					av_dict_free(&media_opts);
 					lt_media_opts(0);
 					opened = !media_open(tu.url2);
+				}
+				// refused by that server (403 in the log): archive.org sends to
+				// one that holds the item
+				char ia_id[160], ia_file[512];
+				int ia = 0;
+				if (tu.kind != LT_PLUTO && tu.aid[0])
+				{
+					snprintf(ia_id, sizeof(ia_id), "%s", tu.aid);
+					snprintf(ia_file, sizeof(ia_file), "%s", tu.afile);
+					ia = 1;
+				}
+				else if (tu.kind != LT_PLUTO) ia = lt_ia_split(tu.url, ia_id, sizeof(ia_id), ia_file, sizeof(ia_file));
+				if (!opened && ia && !lt_aborted)
+				{
+					static char dl[8192];
+					lt_download_url(ia_id, ia_file, dl, sizeof(dl));
+					if (strcmp(dl, url))
+					{
+						printf("mediacenter: Live TV: CH %d through archive.org instead\n", tu.num);
+						lt_ia_forget(ia_id);
+						av_dict_free(&media_opts);
+						lt_media_opts(0);
+						opened = !media_open(dl);
+					}
 				}
 				media_hc = 0;
 				media_start_at = -1;

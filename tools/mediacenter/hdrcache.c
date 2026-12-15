@@ -46,6 +46,10 @@ struct hc_io
 	int64_t kept, net;         // bytes kept; bytes read from the network
 };
 
+// Told the address a redirect led to (archive.org/download -> its server):
+// Live TV keeps the server of the item (livetv.c).
+static void (*hc_location_cb)(const char *loc);
+
 static int hc_disabled(void)
 {
 	const char *e = getenv("MC_LIVETV_HDRCACHE");
@@ -327,6 +331,18 @@ static int hc_net_at(struct hc_io *h, int64_t pos)
 	av_dict_free(&o);
 	if (err < 0) return err;
 	h->inner_pos = pos;
+	// a redirect followed: the next connections go straight there
+	uint8_t *loc = NULL;
+	if (av_opt_get(h->inner, "location", AV_OPT_SEARCH_CHILDREN, &loc) >= 0 && loc)
+	{
+		const char *l = (const char *)loc;
+		if (!strncmp(l, "https://", 8) && strcmp(l, h->url) && strlen(l) < sizeof(h->url))
+		{
+			if (hc_location_cb) hc_location_cb(l);
+			snprintf(h->url, sizeof(h->url), "%s", l);
+		}
+		av_free(loc);
+	}
 	int64_t sz = avio_size(h->inner);
 	if (sz > 0)
 	{
