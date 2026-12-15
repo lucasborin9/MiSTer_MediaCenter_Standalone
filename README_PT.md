@@ -82,6 +82,20 @@ As outras opções vão no `mediacenter.ini` como no MMC. `MC_CORE_DISC=0` imped
 
 Os mesmos do MiSTer MediaCenter: A abrir / play-pause, B voltar, X sair, Y legendas (menu do disco nos DVDs), Select caixa de formato, Start play/pause, L/R voltar/avançar rápido, ZL/ZR arquivo anterior/próximo. Nos menus de DVD o B volta um menu, como o botão Return de um controle remoto. A barra de progresso fica escondida sobre os menus de DVD.
 
+## Live TV
+
+**Live TV** na lista de fontes é TV antiga em canais, como uma TV a cabo: um guia no estilo dos guias de TV a cabo dos anos 90, e ao sintonizar você entra no programa já em andamento. Os canais vêm de três serviços gratuitos na internet:
+
+- **Back When** ([backwhen.stream](https://backwhen.stream/tv)): canais de programas antigos de TV (e seus comerciais) numa grade de horários real, do Internet Archive. Alguns canais dele são canais da Pluto TV.
+- **Spelunkr** ([spelunkr.tv](https://spelunkr.tv)): canais que repetem filmes e programas do Internet Archive num relógio. São numerados a partir da centena seguinte ao Back When (201, 202…).
+- **Pluto TV**: canais ao vivo; o player escolhe o fluxo de no máximo tamanho DVD.
+
+No guia: cima/baixo escolhem o canal, esquerda/direita ou L/R viram a página, **A** assiste, **B** volta às fontes. Assistindo: **cima/baixo** ou **ZL/ZR** trocam de canal, qualquer botão mostra a faixa do canal no alto (número, programa, minutos restantes, o que vem depois, o relógio), **B** volta ao guia. Enquanto o canal sintoniza a tela fica preta com a faixa, e cima/baixo continuam trocando de canal sem esperar. Não há pausa nem avanço rápido: é TV.
+
+O guia fica guardado em `/media/fat/linux/mmc_livetv/`, então aparece na hora da próxima vez. Precisa de rede e do horário certo no MiSTer (a hora da rede acerta). Esses serviços não têm interface oficial para outros players: um canal pode parar de funcionar, a Pluto TV só existe em alguns países, e os canais dela têm os anúncios de hoje. Só o player está envolvido: o core e o FPGA não mudam.
+
+Opções no `mediacenter.ini`: `MC_LIVETV=0` esconde a fonte; `MC_LIVETV_BACKWHEN=0`, `MC_LIVETV_SPELUNKR=0`, `MC_LIVETV_PLUTO=0` deixam um serviço de fora; `MC_LIVETV_ADS=0` pula os comerciais antigos do Back When; `MC_TLS_VERIFY=0` desliga a verificação dos certificados dos servidores. O índice de cada arquivo do Internet Archive assistido (e dos canais vizinhos ao que está passando) fica guardado em `/media/fat/linux/mmc_livetv/hdr/` (no máximo 320 MB, os mais antigos saem primeiro), então voltar a ele sintoniza mais rápido; `MC_LIVETV_HDRCACHE=0` desliga isso.
+
 ## Limites
 
 - Sem HD pelo HDMI: o HDMI leva 480i/576i (ou 480p/576p). Muitas TVs HD aceitam; 240p/288p pode não aparecer.
@@ -101,7 +115,7 @@ O MMC_Core toca vídeo com o ARM do DE10-Nano, dois núcleos Cortex-A9 a 800 MHz
 
 ## Relatar um problema
 
-Abra uma [Issue](../../issues) com o que você fez, a saída de vídeo que usa e estes arquivos, copiados antes de desligar (o `/tmp` é apagado a cada reinício): `/tmp/mmc_core.log` e `/tmp/mmc_core_helper.log`.
+Abra uma [Issue](../../issues) com o que você fez, a saída de vídeo que usa e estes arquivos, copiados antes de desligar (o `/tmp` é apagado a cada reinício): `/tmp/mmc_core.log` e `/tmp/mmc_core_helper.log`. Para um canal do Live TV que demora a sintonizar, adicione antes `MC_NET_LOG=1` ao `mediacenter.ini`: o log mostra então cada conexão e pedido durante a sintonia.
 
 ## Para desenvolvedores
 

@@ -2,13 +2,23 @@
 # Cross-compiles a minimal static FFmpeg for the DE10-Nano HPS (Cortex-A9,
 # NEON) with only the decoders, demuxers and parsers MiSTer MediaCenter uses.
 #
-# usage: build_ffmpeg.sh <ffmpeg source dir> <install prefix> [cross prefix]
+# usage: build_ffmpeg.sh <ffmpeg source dir> <install prefix> [cross prefix] [mbedtls prefix]
 #   cross prefix defaults to arm-none-linux-gnueabihf- (the CI toolchain)
+#   mbedtls prefix: a build of build_mbedtls.sh, for https (Live TV); without
+#   it FFmpeg reads http only. Mbed TLS (Apache-2.0) makes FFmpeg (L)GPL v3
+#   (--enable-version3), which the GPL-3.0 player already is.
 set -e
 
 SRC=$(cd "$1" && pwd)
 PREFIX=$2
 CROSS=${3:-arm-none-linux-gnueabihf-}
+TLS=""
+PROTOCOLS=file,http,tcp
+if [ -n "$4" ]; then
+	MBEDTLS=$(cd "$4" && pwd)
+	TLS="--enable-version3 --enable-mbedtls --extra-cflags=-I$MBEDTLS/include --extra-ldflags=-L$MBEDTLS/lib"
+	PROTOCOLS=file,http,https,tcp,tls,crypto
+fi
 mkdir -p "$PREFIX"
 PREFIX=$(cd "$PREFIX" && pwd)
 
@@ -46,7 +56,8 @@ cd "$BUILD"
 	--enable-decoder=$VIDEO_DECODERS,$AUDIO_DECODERS,$SUB_DECODERS \
 	--enable-demuxer=$DEMUXERS \
 	--enable-parser=$PARSERS \
-	--enable-protocol=file,http,tcp \
+	--enable-protocol=$PROTOCOLS \
+	$TLS \
 	--enable-neon
 make -j"$(nproc)"
 make install

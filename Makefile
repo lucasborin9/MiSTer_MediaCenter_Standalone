@@ -4,10 +4,11 @@
 # mmc_core; see .github/workflows/fpga_mmc_core.yml).
 #
 # Needs the ARM GCC 10.2 toolchain (see .devcontainer/Dockerfile) and static
-# builds of FFmpeg, libdvdread/libdvdnav and libxmp made with
-# tools/mediacenter/build_ffmpeg.sh, build_dvdnav.sh and build_libxmp.sh;
-# FFMPEG, DVDNAV and XMP are their install prefixes. Linked dynamically against
-# the C library so that libdvdcss can be loaded at run time.
+# builds of FFmpeg, libdvdread/libdvdnav, libxmp and Mbed TLS made with
+# tools/mediacenter/build_ffmpeg.sh, build_dvdnav.sh, build_libxmp.sh and
+# build_mbedtls.sh; FFMPEG, DVDNAV, XMP and MBEDTLS are their install
+# prefixes. Linked dynamically against the C library so that libdvdcss can be
+# loaded at run time.
 
 SHELL = /bin/bash -o pipefail
 
@@ -25,6 +26,8 @@ BUILDDIR = bin
 FFMPEG ?= ffmpeg-arm
 DVDNAV ?= dvdnav-arm
 XMP ?= xmp-arm
+# Mbed TLS: FFmpeg's https (Live TV)
+MBEDTLS ?= mbedtls-arm
 # build number sent to Jellyfin (the CI passes its run number)
 MC_BUILD ?= locale
 
@@ -38,8 +41,9 @@ mediacenter_core: $(MEDIACENTER_CORE)
 $(MEDIACENTER_CORE): $(SRC)
 	@mkdir -p $(BUILDDIR)
 	$(Q)$(info $@)
-	$(Q)$(CC) -O2 -fno-tree-vectorize -g -Wall -std=gnu99 -DMC_CORE_LINK -DMC_BUILD='"$(MC_BUILD)"' -I$(FFMPEG)/include -I$(DVDNAV)/include -I$(XMP)/include -o $@ tools/mediacenter/mediacenter.c \
-		-L$(FFMPEG)/lib -L$(DVDNAV)/lib -L$(XMP)/lib -Wl,-Bstatic -lxmp -ldvdnav -ldvdread -lavformat -lavcodec -lswscale -lswresample -lavutil \
+	$(Q)$(CC) -O2 -fno-tree-vectorize -g -Wall -std=gnu99 -DMC_CORE_LINK -DMC_BUILD='"$(MC_BUILD)"' -I$(FFMPEG)/include -I$(DVDNAV)/include -I$(XMP)/include -I$(MBEDTLS)/include -o $@ tools/mediacenter/mediacenter.c \
+		-L$(FFMPEG)/lib -L$(DVDNAV)/lib -L$(XMP)/lib -L$(MBEDTLS)/lib -Wl,-Bstatic -lxmp -ldvdnav -ldvdread -lavformat -lavcodec -lswscale -lswresample -lavutil \
+		-lmbedtls -lmbedx509 -lmbedcrypto \
 		-Wl,-Bdynamic -ldl -lm -lpthread
 	$(Q)cp $@ $@.elf
 	$(Q)$(STRIP) $@

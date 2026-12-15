@@ -28,6 +28,11 @@ static double video_aspect = 4.0 / 3.0;
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <utime.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -453,6 +458,7 @@ static int av_gaps, av_giveups; // sync skipped for a gap / gave up waiting, in 
 // and whether it is shown every other line (light mode).
 static AVFrame *yuv_last;
 static int yuv_half;
+static int yuv_x2; // a picture narrower than 640 drawn twice as wide (and in whole multiples of its lines)
 static int yuv_stream = -1;  // the file's pictures go out as YUV: -1 not decided yet
 
 // A DVD picture in a YUV framebuffer (yuv_dvd): copied line by line by
@@ -491,22 +497,213 @@ static struct
 	int slow;          // reads over 100 ms in the thread (the 10 s diagnostic)
 	double worst;
 } rd;
+
+// Network timing in the log (Live TV tuning: to see where the time goes).
+// FFmpeg tells of each connection (tcp) and request (http, with the byte it
+// starts from) at its debug levels; while net_log is on they are written,
+// from the thread that opens only, with the time since net_log_on and the
+// bytes the file has given so far. Then the reading thread's first fill is
+// measured: its speed on one connection.
+static volatile int net_log;
+// The network timing lines are written only with MC_NET_LOG=1 (diagnostic).
+static int net_diag(void)
+{
+	static int v = -1;
+	if (v < 0) { const char *e = getenv("MC_NET_LOG"); v = e && atoi(e) > 0; }
+	return v;
+}
+static double net_log_t0;
+static pthread_t net_log_tid;
+static int net_log_reqs;
+static int rd_m_on;        // the reading thread's speed is being measured
+static double rd_m_t0;
+static int64_t rd_m_b0;
+
+// hdrcache.c: Live TV's index cache, the reader of the open file
+struct hc_io;
+static struct hc_io *mc_hc;
+static int64_t hc_net_bytes(const struct hc_io *h);
+
+static int64_t net_bytes(void)
+{
+	if (mc_hc) return hc_net_bytes(mc_hc);
+	return mc.fmt && mc.fmt->pb ? mc.fmt->pb->bytes_read : 0;
+}
+
+static void net_log_on(void)
+{
+	if (!net_diag()) return;
+	net_log_t0 = now_seconds();
+	net_log_tid = pthread_self();
+	net_log_reqs = 0;
+	rd_m_on = 0;
+	net_log = 1;
+	av_log_set_level(AV_LOG_DEBUG);
+}
+
+static void net_log_off(void)
+{
+	if (!net_log) return;
+	net_log = 0;
+	rd_m_on = 0;
+	av_log_set_level(AV_LOG_ERROR);
+}
+
+// Copies the value of a header line ("Host: ") of an http request.
+static void net_hdr(const char *req, const char *name, char *out, size_t len)
+{
+	out[0] = 0;
+	const char *p = strstr(req, name);
+	if (!p) return;
+	p += strlen(name);
+	size_t n = strcspn(p, "\r\n");
+	if (n >= len) n = len - 1;
+	memcpy(out, p, n);
+	out[n] = 0;
+}
+
+// The system's limits on a connection's receive buffer (they cap its speed
+// over a long distance: the window it may keep in flight per round trip).
+static void net_sys_report(void)
+{
+	static int done;
+	if (done || !net_diag()) return;
+	done = 1;
+	static const char *const files[] = {
+		"/proc/sys/net/ipv4/tcp_rmem", "/proc/sys/net/core/rmem_max",
+		"/proc/sys/net/ipv4/tcp_window_scaling", "/proc/sys/net/ipv4/tcp_adv_win_scale",
+		"/proc/sys/net/ipv4/tcp_congestion_control",
+	};
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+	{
+		char v[128] = "?";
+		FILE *f = fopen(files[i], "r");
+		if (f)
+		{
+			if (!fgets(v, sizeof(v), f)) strcpy(v, "?");
+			fclose(f);
+		}
+		v[strcspn(v, "\r\n")] = 0;
+		printf("mediacenter: net: %s = %s\n", files[i] + 10, v);
+	}
+}
+
+// The state of each open TCP connection of the player: round trip, window
+// scaling and the receive buffer the kernel gives it.
+static void net_tcp_report(const char *when)
+{
+	if (!net_diag()) return;
+	for (int fd = 3; fd < 256; fd++)
+	{
+		struct tcp_info ti;
+		socklen_t len = sizeof(ti);
+		memset(&ti, 0, sizeof(ti));
+		if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &len) || len < 32) continue;
+		if (ti.tcpi_state != 1) continue; // established only
+		int rcvbuf = 0;
+		socklen_t bl = sizeof(rcvbuf);
+		getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, &bl);
+		printf("mediacenter: net: %s, connection %d: round trip %.0f ms, window scaling %s (us %d, server %d), "
+			"receive space %u KB, buffer %d KB, congestion window %u\n",
+			when, fd, ti.tcpi_rtt / 1000.0, (ti.tcpi_options & 4) ? "on" : "off",
+			ti.tcpi_rcv_wscale, ti.tcpi_snd_wscale, ti.tcpi_rcv_space / 1024, rcvbuf / 1024, ti.tcpi_snd_cwnd);
+	}
+}
+
+static void net_log_cb(void *avcl, int level, const char *fmt, va_list vl)
+{
+	if (level <= AV_LOG_ERROR)
+	{
+		av_log_default_callback(avcl, level, fmt, vl);
+		return;
+	}
+	// FFmpeg's finest messages (one per picture of an MP4's index: hundreds of
+	// thousands) are never wanted: formatting them cost seconds of an open
+	if (level > AV_LOG_DEBUG) return;
+	if (!net_log || !pthread_equal(pthread_self(), net_log_tid)) return;
+	const AVClass *cls0 = avcl ? *(const AVClass **)avcl : NULL;
+	if (level > AV_LOG_WARNING && !(cls0 && cls0->class_name && strstr(cls0->class_name, "hls")) &&
+		!strstr(fmt, "request:") && !strstr(fmt, "onnect") && strncmp(fmt, "Opening", 7)) return;
+	char line[2048];
+	vsnprintf(line, sizeof(line), fmt, vl);
+	// warnings (an http error, a playlist refused) and the HLS reader's own
+	// messages, while tuning
+	const AVClass *cls = avcl ? *(const AVClass **)avcl : NULL;
+	int hls = cls && cls->class_name && strstr(cls->class_name, "hls");
+	if (level <= AV_LOG_WARNING || (hls && level <= AV_LOG_VERBOSE))
+	{
+		line[strcspn(line, "?\r\n")] = 0;
+		if (strlen(line) > 200) strcpy(line + 197, "...");
+		printf("mediacenter: net +%.2f s: [%s] %s\n", now_seconds() - net_log_t0, cls && cls->class_name ? cls->class_name : "-", line);
+		return;
+	}
+	double t = now_seconds() - net_log_t0;
+	long long kb = (long long)(net_bytes() / 1024);
+	if (!strncmp(line, "request: ", 9))
+	{
+		char host[128], range[64];
+		net_hdr(line, "Host: ", host, sizeof(host));
+		net_hdr(line, "Range: bytes=", range, sizeof(range));
+		net_log_reqs++;
+		printf("mediacenter: net +%.2f s: request %d to %s from byte %s (file read so far %lld KB)\n",
+			t, net_log_reqs, host, range[0] ? range : "0", kb);
+	}
+	else if (strstr(line, "connection attempt") || strstr(line, "onnected to") || strstr(line, "ailed to connect"))
+	{
+		line[strcspn(line, "\r\n")] = 0;
+		printf("mediacenter: net +%.2f s: %s\n", t, line);
+	}
+	else if (!strncmp(line, "Opening '", 9))
+	{
+		// HLS (Pluto TV): its playlists and segments, without the query
+		line[strcspn(line, "?\r\n")] = 0;
+		if (strlen(line) > 140) strcpy(line + 137, "...");
+		printf("mediacenter: net +%.2f s: %s\n", t, line);
+	}
+}
+
+// In the reading thread, with rd.lock held: its first fill ends (queue full,
+// end of the stream, or 15 s).
+static void rd_measure(int ended)
+{
+	if (!rd_m_on) return;
+	double d = now_seconds() - rd_m_t0;
+	if (!ended && d < 15 && rd.count < RD_LIMIT && rd.bytes < RD_BYTES) return;
+	double kb = (net_bytes() - rd_m_b0) / 1024.0;
+	if (d > 0.01)
+		printf("mediacenter: net: reading thread read %.0f KB in %.2f s = %.2f Mbit/s on one connection (%s)\n",
+			kb, d, kb * 8.0 / 1024.0 / d, ended ? "the stream ended" : d >= 15 ? "15 s" : "read-ahead full");
+	net_tcp_report("reading");
+	net_log_off();
+}
 static int rd_block = 1;   // decode_step waits for a packet (0: in fill, returns at once)
 static int rd_starved;     // fill: the queue was empty
 
+// Set around media_open by who opens a local playlist of network streams
+// (Live TV's Pluto TV playlist): read as from the network.
+static int media_net;
+
 static int rd_is_net(const char *path)
 {
-	return !strncmp(path, "http://", 7) || !strncmp(path, "https://", 8);
+	return media_net || !strncmp(path, "http://", 7) || !strncmp(path, "https://", 8);
 }
 
 // FFmpeg's interrupt callback: a read under way stops when the thread is told to.
 // Called often during a network wait; in the main loop (opening, a seek) it
 // also notes the buttons pressed meanwhile.
 static pthread_t rd_main_tid;
+// Set around an open by who opens: returns 1 to stop it (Live TV: a channel
+// key pressed while the channel tunes).
+static int (*open_abort)(void);
+
 static int rd_interrupt(void *opaque)
 {
 	(void)opaque;
-	if (pthread_equal(pthread_self(), rd_main_tid)) cl_joy_sample();
+	if (pthread_equal(pthread_self(), rd_main_tid))
+	{
+		cl_joy_sample();
+		if (open_abort && open_abort()) return 1;
+	}
 	return rd.stop;
 }
 
@@ -539,6 +736,7 @@ static void *rd_thread(void *arg)
 		if (r < 0)
 		{
 			if (!rd.stop) rd.eof = 1;
+			if (!rd.stop) rd_measure(1);
 			pthread_cond_broadcast(&rd.cond);
 			pthread_mutex_unlock(&rd.lock);
 			av_packet_free(&p);
@@ -547,6 +745,7 @@ static void *rd_thread(void *arg)
 		rd.q[(rd.head + rd.count) % RD_MAX] = p;
 		rd.count++;
 		rd.bytes += p->size;
+		rd_measure(0);
 		pthread_cond_broadcast(&rd.cond);
 		pthread_mutex_unlock(&rd.lock);
 	}
@@ -564,6 +763,14 @@ static void rd_start(void)
 	rd.stop = rd.eof = 0;
 	rd.head = rd.count = 0;
 	rd.bytes = 0;
+	// HLS (Pluto TV): the bytes counted are the playlist's, not the video's
+	if (net_log && mc.fmt && mc.fmt->iformat && strstr(mc.fmt->iformat->name, "hls")) net_log_off();
+	if (net_log)
+	{
+		rd_m_on = 1;
+		rd_m_t0 = now_seconds();
+		rd_m_b0 = net_bytes();
+	}
 	if (!pthread_create(&rd.thread, NULL, rd_thread, NULL)) rd.on = 1;
 	else printf("mediacenter: reading thread not started, the main loop reads\n");
 }
@@ -621,6 +828,15 @@ static int rd_get(AVPacket *pkt)
 	return r;
 }
 
+#include "hdrcache.c"
+
+// Set by Live TV around media_open: the index cache (hdrcache.c) for a network
+// MP4, and the place to start from (the jump done at the open, before the
+// reading thread starts: it reads from there, not from the start).
+static int media_hc;
+static double media_start_at = -1;
+static int open_seeked; // media_open jumped there: the first media_seek does not again
+
 static void media_close(void)
 {
 	rd_end();
@@ -636,6 +852,8 @@ static void media_close(void)
 	acc_close();
 	zcp_close();
 	if (mc.fmt) avformat_close_input(&mc.fmt);
+	hc_close(&mc_hc);
+	open_seeked = 0;
 	free(mc.pend);
 	memset(&mc, 0, sizeof(mc));
 	mc.vstream = mc.astream = -1;
@@ -662,6 +880,11 @@ static int media_open(const char *path)
 		mc.fmt = avformat_alloc_context();
 		rd_main_tid = pthread_self();
 		if (mc.fmt) mc.fmt->interrupt_callback.callback = rd_interrupt;
+		if (mc.fmt && media_hc && !hc_disabled() && (mc_hc = hc_open(path, media_opts, rd_interrupt, NULL)))
+		{
+			mc.fmt->pb = mc_hc->pb;
+			mc.fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+		}
 	}
 	AVDictionary *opts = NULL;
 	if (media_opts) av_dict_copy(&opts, media_opts, 0);
@@ -669,10 +892,13 @@ static int media_open(const char *path)
 	av_dict_free(&opts);
 	if (open_err < 0)
 	{
+		hc_close(&mc_hc);
 		fprintf(stderr, "mediacenter: cannot open %s\n", path);
 		return -1;
 	}
-	if (avformat_find_stream_info(mc.fmt, NULL) < 0)
+	int info_err = avformat_find_stream_info(mc.fmt, NULL);
+	hc_finish(mc_hc, info_err >= 0);
+	if (info_err < 0)
 	{
 		fprintf(stderr, "mediacenter: no stream information in %s\n", path);
 		media_close();
@@ -761,6 +987,15 @@ static int media_open(const char *path)
 	else
 	{
 		printf("mediacenter: %s, audio %s, %.0f s\n", path, avcodec_get_name(mc.adec->codec_id), mc.duration);
+	}
+	// Live TV: straight to the scheduled place, before the reading thread
+	// starts (it would read the start of the file, and be stopped for the jump)
+	if (media_start_at > 0 && rd_is_net(path) && !media_io && mc.duration > 0)
+	{
+		double t = media_start_at;
+		if (t > mc.duration - 0.5) t = mc.duration - 0.5;
+		int64_t target = (int64_t)((t + mc.start) * AV_TIME_BASE);
+		if (avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD) >= 0) open_seeked = 1;
 	}
 	if (rd_is_net(path) && !media_io) rd_start();
 	return 0;
@@ -976,6 +1211,17 @@ static struct
 	int frames, key_frames; // pictures queued; their count when it was sent
 	double clock;         // copy of mc.clock for the thread
 } vt = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
+
+// Pictures the start waits for, when fewer than the queue (Live TV: the
+// picture sooner; the queue fills while it plays). 0: the whole queue.
+static int preroll_pics;
+static volatile int play_pic_shown; // set when the first pictures are ready (Live TV look-ahead waits for it)
+
+// Live TV: playback ends (play_stalled set) when no picture has been shown
+// for this many seconds while playing: a stream that broke stays black
+// otherwise. 0: off.
+static double play_stall_limit;
+static int play_stalled;
 
 static void preroll_start(void)
 {
@@ -1517,10 +1763,30 @@ static double video_drawn_t;
 // Draws the page instead of fb_present (the audio player screen).
 static void (*fb_present_hook)(void);
 
+// A coloured band over the picture (Live TV's channel banner): built by its
+// owner for the frame buffer of the moment (its size and kind, RGB or YUYV)
+// and copied over each page after the picture, while tb_on and the controls
+// are shown (ovl_shown).
+static int tb_on, tb_x, tb_y, tb_w, tb_h, tb_fbw, tb_fbh, tb_isyuv;
+static uint8_t *tb_px; // tb_w x tb_h pixels: 4 bytes (RGB) or 2 (YUYV, tb_x and tb_w even)
+
+static void tb_apply(void)
+{
+	if (!tb_on || !ovl_shown || !tb_px || !fb_mem || tb_fbw != fb_w || tb_fbh != fb_h || tb_isyuv != (fb_yuv != 0)) return;
+	if (tb_x < 0 || tb_y < 0 || tb_x + tb_w > fb_w || tb_y + tb_h > fb_h) return;
+	int bpp = tb_isyuv ? 2 : 4;
+	for (int j = 0; j < tb_h; j++)
+		memcpy(fb_mem + (size_t)(tb_y + j) * fb_stride + (size_t)tb_x * bpp, tb_px + (size_t)j * tb_w * bpp, (size_t)tb_w * bpp);
+}
+
 static void fb_present_page(void)
 {
 	if (fb_present_hook) fb_present_hook();
-	else fb_present();
+	else
+	{
+		fb_present();
+		tb_apply();
+	}
 }
 
 static void fb_present_paged(void)
@@ -2228,6 +2494,33 @@ static void pack_yuyv_32(uint8_t *dst, const uint8_t *y, const uint8_t *u, const
 	}
 }
 
+// pack_yuyv doubling across (a picture narrower than 640 drawn twice as
+// wide): each source pixel gives two, with its colour. w is the output width.
+static void pack_yuyv_x2(uint8_t *dst, const uint8_t *y, const uint8_t *u, const uint8_t *v, int w)
+{
+	int x = 0; // output pixel
+#if defined(__arm__)
+	for (; x + 32 <= w; x += 32)
+	{
+		// 16 source pixels -> 32 output pixels = 16 pairs; 8 colour samples each twice
+		uint8x16x4_t o;
+		o.val[0] = o.val[2] = vld1q_u8(y + x / 2);
+		uint8x8_t cu = vld1_u8(u + x / 4), cv = vld1_u8(v + x / 4);
+		uint8x8x2_t zu = vzip_u8(cu, cu), zv = vzip_u8(cv, cv);
+		o.val[1] = vcombine_u8(zu.val[0], zu.val[1]);
+		o.val[3] = vcombine_u8(zv.val[0], zv.val[1]);
+		vst4q_u8(dst + 2 * x, o);
+	}
+#endif
+	for (; x + 1 < w; x += 2)
+	{
+		int p = x / 2;
+		dst[2 * x] = dst[2 * x + 2] = y[p];
+		dst[2 * x + 1] = u[p / 2];
+		dst[2 * x + 3] = v[p / 2];
+	}
+}
+
 // Two packed lines averaged (rounded down, as deinterlace_rgb does).
 static void yuv_mean(uint8_t *a, const uint8_t *b, int n)
 {
@@ -2439,13 +2732,19 @@ static void yuv_draw(void)
 	}
 	AVFrame *f = yuv_last;
 	int w = fb_w < (f ? f->width : 0) ? fb_w : (f ? f->width : 0);
+	// a picture narrower than 640: each pixel twice across, each line as
+	// many times as the frame buffer has lines for it (draw_video_frame)
+	int x2 = yuv_x2 && f && f->width < fb_w;
+	if (x2) w = fb_w < 2 * f->width ? fb_w : 2 * f->width;
 	w &= ~1;
+	int exact2 = x2 && w == 2 * f->width;
 	// A picture wider than the framebuffer (only when it is wider than the
-	// screen) is narrowed here, while it is copied.
+	// screen) is narrowed here, while it is copied; one widened by less than
+	// twice is resampled the same way.
 	static int *map, map_src, map_w;
 	static map16_t *m16;
 	static int m16_ok;
-	int narrow = f && f->width > fb_w;
+	int narrow = f && (f->width > fb_w || (x2 && !exact2));
 	// exactly 3:2 (1920 on a 1280 screen): narrowed with NEON, averaging
 	int narrow32 = narrow && f->width * 2 == w * 3 && !(w & 3);
 	if (narrow && (map_src != f->width || map_w != w))
@@ -2473,7 +2772,7 @@ static void yuv_draw(void)
 	int old_core = (narrow32 || narrow21) && yuv_half && w == fb_w && !(fb_w & 31);
 	// any other format, when the core resamples (an accelerator's picture
 	// only: the ARM draws its own the same way)
-	int rs_core = f && !old_core && w == fb_w && acc_rs_fits(f->width, yuv_half ? f->height / 2 : f->height, fb_w, fb_h);
+	int rs_core = f && !x2 && !old_core && w == fb_w && acc_rs_fits(f->width, yuv_half ? f->height / 2 : f->height, fb_w, fb_h);
 	if (have_frame && f) acc_layout_note(old_core || rs_core);
 	if (((narrow32 || (accf && narrow21)) && yuv_half || (accf && rs_core)) && have_frame && f && f->data[0] && w == fb_w)
 	{
@@ -2512,7 +2811,8 @@ static void yuv_draw(void)
 		int band = y >= ovl_y && ovl_shown && ovl_a;
 		// a picture taller than the framebuffer (shortened, draw_video_frame)
 		// gives the nearest line
-		int ly = yuv_half ? 2 * y : (f && f->height > fb_h) ? y * f->height / fb_h : y;
+		// (or repeats lines: a picture of fewer lines, draw_video_frame's my)
+		int ly = yuv_half ? 2 * y : (f && f->height != fb_h) ? y * f->height / fb_h : y;
 		int cy = yuv_half ? y : ly / 2;
 		// rows are packed straight into the framebuffer; only rows under the
 		// controls go through row_buf, as the blend reads them back
@@ -2524,7 +2824,10 @@ static void yuv_draw(void)
 		else
 		{
 			fb_blank(dst + w * 2, (size_t)(fb_w - w) * 2);
-			if (narrow32)
+			if (exact2)
+				pack_yuyv_x2(dst, f->data[0] + (size_t)ly * f->linesize[0], f->data[1] + (size_t)cy * f->linesize[1],
+					f->data[2] + (size_t)cy * f->linesize[2], w);
+			else if (narrow32)
 				pack_yuyv_32(dst, f->data[0] + (size_t)ly * f->linesize[0], f->data[1] + (size_t)cy * f->linesize[1],
 					f->data[2] + (size_t)cy * f->linesize[2], w);
 			else if (narrow && m16_ok)
@@ -2645,10 +2948,22 @@ static void draw_video_frame(AVFrame *f)
 		// copied, still in YUV (before, it went to RGB on the ARM: about 34 ms
 		// a picture). Not for light mode or interlaced pictures.
 		int shorten = mx == 1 && my == 1 && !half && fh < h && !(f->flags & AV_FRAME_FLAG_INTERLACED);
+		// A picture narrower than 640 (480x360, 512x384) doubled across, and
+		// its lines repeated, while it is copied: still in YUV (before, it went
+		// to RGB on the ARM: about 30 ms a picture at 960x720, pictures lost).
+		// Narrowed to the window of its aspect (464 doubled to 908) it is
+		// resampled across while copied (yuv_draw's map).
+		int ilace = (f->flags & AV_FRAME_FLAG_INTERLACED) != 0;
+		int widen = mx == 2 && fw > f->width && !half && !ilace && !getenv("MC_NOYUVX2");
+		// A picture of fewer than 400 lines (640x360) with its lines repeated
+		// (my), also while it is copied.
+		int tall = mx == 1 && fw == f->width && fh > h && !half && !ilace && !getenv("MC_NOYUVX2");
 		if (yuv_stream < 0)
 			yuv_stream = yuv_ok && !getenv("MC_NOYUV") && !frame_overlay && f->format == AV_PIX_FMT_YUV420P &&
-				!(f->flags & AV_FRAME_FLAG_INTERLACED) && mx == 1 && (fw == f->width || narrow) && (fh == h || shorten) && !(fw & 1);
-		int yuv = yuv_stream && yuv_ok && (fw == f->width || narrow) && (fh == h || shorten) && f->format == AV_PIX_FMT_YUV420P;
+				!ilace && (mx == 1 || widen) && (fw == f->width || narrow || widen) &&
+				(fh == h || shorten || widen || tall) && !(fw & 1);
+		int yuv = yuv_stream && yuv_ok && (fw == f->width || narrow || widen) && (fh == h || shorten || widen || tall) &&
+			f->format == AV_PIX_FMT_YUV420P;
 		// DVD pictures too (step 3), when they are drawn at their own size: the
 		// subtitles, buttons and line blending are done while copying.
 		int dvd_yuv = frame_overlay && yuv_ovl_row && yuv_ok && !getenv("MC_NOYUV") && f->format == AV_PIX_FMT_YUV420P &&
@@ -2667,6 +2982,7 @@ static void draw_video_frame(AVFrame *f)
 			av_frame_unref(yuv_last);
 			if (av_frame_ref(yuv_last, f) < 0) return;
 			yuv_half = half;
+			yuv_x2 = widen && !dvd_yuv;
 			yuv_dvd = dvd_yuv;
 			yuv_ilace = (f->flags & AV_FRAME_FLAG_INTERLACED) != 0;
 			yuv_deint = dvd_yuv && yuv_ilace && !pic_fields;
@@ -2770,9 +3086,14 @@ static void media_seek(double t)
 	if (t < 0) t = 0;
 	int64_t target = (int64_t)((t + mc.start) * AV_TIME_BASE);
 	int was_rd = rd.on;
-	rd_end();
-	avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD);
-	if (was_rd) rd_start();
+	// the open already jumped there (Live TV): the reading thread reads from it
+	if (open_seeked) open_seeked = 0;
+	else
+	{
+		rd_end();
+		avformat_seek_file(mc.fmt, -1, INT64_MIN, target, target, AVSEEK_FLAG_BACKWARD);
+		if (was_rd) rd_start();
+	}
 	if (vt.on) vt_stop_and_lock();
 	if (mc.vdec) avcodec_flush_buffers(mc.vdec);
 	if (mc.adec) avcodec_flush_buffers(mc.adec);
@@ -2955,6 +3276,7 @@ static void fmt_close(void);
 static int (*play_key_hook)(int code);          // 1: key used; 2: used, playback ends with END_GOTO
 static int (*play_end_hook)(void);              // 0: end; 1: play again; 2: keep the last picture
 static void (*play_osd_hook)(osd_info_t *info); // menu choice on the controls
+static int (*play_osd_draw)(const osd_info_t *info); // draws its own controls in the layer (1), or 0: the usual ones
 static int play_osd_keep = 0;                   // controls always on screen (a menu)
 
 // Where the next media_play starts (seconds, a saved place), -1 from the
@@ -2991,6 +3313,7 @@ static int media_play(int in_playlist)
 	// forward, or the pictures up to the next key one would all be late
 	if (play_from > 0) media_resume(play_from);
 	play_from = -1;
+	open_seeked = 0;
 	frames_shown = frames_dropped = 0;
 	draw_convert = draw_present = 0;
 	draw_count = 0;
@@ -3006,12 +3329,26 @@ static int media_play(int in_playlist)
 
 	int result = END_DONE, natural_end = 0;
 	double last = now_seconds(), osd_built = 0, bg_look = last, bg_t0 = last;
+	double stall_t = last;
+	int stall_shown = frames_shown;
+	play_stalled = 0;
 	while (!quit_requested)
 	{
 		double t = now_seconds();
 		double elapsed = t - last;
 		last = t;
 		if (p.state == ST_PLAY) loop_diag_round(t, elapsed);
+		if (p.state != ST_PLAY || frames_shown != stall_shown || mc.vstream < 0)
+		{
+			stall_shown = frames_shown;
+			stall_t = t;
+		}
+		else if (play_stall_limit > 0 && t - stall_t > play_stall_limit)
+		{
+			printf("mediacenter: no picture for %.0f s: the stream stopped\n", t - stall_t);
+			play_stalled = 1;
+			break;
+		}
 		cpu_diag(t, 0);
 		spawn_scan(t);
 		// every second in the first 20 s of the video, then every 10 s
@@ -3161,9 +3498,10 @@ static int media_play(int in_playlist)
 				int ready = mc.vq_count;
 				int full = vq_full();
 				pthread_mutex_unlock(&vt.lock);
-				if (ready >= vq_depth() || full || t - preroll_t0 > MC_PREROLL || mc.eof || !vt.on)
+				if (ready >= (preroll_pics > 0 && preroll_pics < vq_depth() ? preroll_pics : vq_depth()) || full || t - preroll_t0 > MC_PREROLL || mc.eof || !vt.on)
 				{
 					preroll = 0;
+					play_pic_shown = 1;
 					if (dd.on) printf("mediacenter: diag start: %d pictures ready after %.0f ms\n", ready, 1000 * (t - preroll_t0));
 				}
 			}
@@ -3273,7 +3611,7 @@ static int media_play(int in_playlist)
 			}
 			info.format_label = format_label();
 			info.format_button = format_button();
-			osd_build(&info);
+			if (!play_osd_draw || !play_osd_draw(&info)) osd_build(&info);
 			osd_built = t;
 			sub_shown[0] = 1; // the layer holds the controls now
 			p.dirty = 1;
@@ -3307,7 +3645,11 @@ static int media_play(int in_playlist)
 			// that band would flash. While pictures keep coming the next one
 			// brings the controls; otherwise it is drawn on a new page.
 			int accp = have_frame && fb_present_yuv && yuv_last && acc.on && acc_buf_of(yuv_last);
-			if (!accp) fb_present();
+			if (!accp)
+			{
+				fb_present();
+				tb_apply();
+			}
 			else if (!(p.state == ST_PLAY && t - video_drawn_t < 0.1))
 			{
 				fb_redraw = 1;
@@ -3450,6 +3792,7 @@ static void add_source(const char *label, const char *path)
 }
 
 static int jf_enabled(void);
+static int lt_enabled(void);
 
 static void scan_sources(void)
 {
@@ -3485,6 +3828,7 @@ static void scan_sources(void)
 	}
 	if (dir_has_entries("/media/fat/cifs")) add_source(TR("Rete (CIFS)"), "/media/fat/cifs");
 	if (jf_enabled()) add_source("Jellyfin", "jellyfin:");
+	if (lt_enabled()) add_source("Live TV", "livetv:");
 #ifndef MC_CORE_LINK
 	add_source(TR("Impostazioni"), "settings:");
 	add_source(TR("Regola CRT (dimensioni e posizione)"), "crt:");
@@ -5423,6 +5767,7 @@ static void settings_screen(void)
 #include "core_osd.c"
 #endif
 #include "jellyfin.c"
+#include "livetv.c"
 
 static int run_browser(void)
 {
@@ -5472,6 +5817,11 @@ static int run_browser(void)
 		if (!strcmp(sources[sel].path, "jellyfin:"))
 		{
 			if (jf_browse()) break;
+			continue;
+		}
+		if (!strcmp(sources[sel].path, "livetv:"))
+		{
+			if (lt_browse()) break;
 			continue;
 		}
 		if (!sources[sel].path[0])
@@ -5973,6 +6323,7 @@ int main(int argc, char *argv[])
 	signal(SIGPIPE, SIG_IGN);
 	av_log_set_level(AV_LOG_ERROR);
 	mc.vstream = mc.astream = -1;
+	av_log_set_callback(net_log_cb);
 
 	const char *arg = argc > 1 ? argv[1] : NULL;
 

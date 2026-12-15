@@ -14,6 +14,15 @@ the MiSTer Main and the Physical Disc support by Anime0t4ku; that code is no
 longer part of it.
 https://github.com/MiSTer-devel/Main_MiSTer
 
+The Live TV source (tools/mediacenter/livetv.c) is our own code; how it
+reads Back When, Spelunkr and Pluto TV was learnt from the source of
+MiSTerPlex by flynnsbit (GPL-3.0), which has the same mode:
+https://github.com/flynnsbit/misterplex-cast
+
+The player contains Mbed TLS 2.28 (Apache License 2.0, Copyright The Mbed
+TLS Contributors), which gives FFmpeg its https.
+https://github.com/Mbed-TLS/mbedtls
+
 The player contains libxmp 4.6.3 (MIT licence, Copyright (C) Claudio
 Matsuoka and Hipolito Carraro Jr), which plays the tracker modules.
 https://xmp.sourceforge.net
