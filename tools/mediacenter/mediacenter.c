@@ -3641,6 +3641,7 @@ static int media_play(int in_playlist)
 			sub_shown[0] = 1; // the layer holds the controls now
 			p.dirty = 1;
 		}
+		sub_poll(); // tracks read meanwhile by another thread (Jellyfin)
 		// the subtitle in the layer of the controls while they are hidden
 		const char *stext = !show_osd && !aui.on && p.state != ST_STOP ? sub_text_at(p.state == ST_FF || p.state == ST_REW ? p.ff_time : mc.clock) : NULL;
 		if (stext && strcmp(stext, sub_shown))

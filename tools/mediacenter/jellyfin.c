@@ -5,7 +5,9 @@
 // network, written from Jellyfin's public HTTP API. The server's libraries
 // are browsed like a folder; a file that this player reads is sent as it is
 // (the original file, so the FPGA accelerator, the CRT output, the audio
-// screen, subtitles and audio tracks work as for a file on the SD card).
+// screen, subtitles and audio tracks work as for a file on the SD card;
+// subtitle files beside the video on the server, and the subtitles of a
+// converted video, are fetched from the server as SRT).
 // Only what the player cannot read or cannot play smoothly (HEVC, AV1, VP9,
 // 10-bit H.264, anything above DVD size, TrueHD sound...) is converted by
 // the server to H.264 + AC3 at most DVD size (HLS, so seeking works there
@@ -20,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 #include <arpa/inet.h>
+#include <libavutil/time.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -229,13 +232,19 @@ static void jf_net_init(void)
 	jf_net_ready = 1;
 }
 
-// Jellyfin's Authorization header, with the key once signed in.
-static void jf_headers(char *dst, size_t len)
+// Jellyfin's Authorization header, with the key once signed in; json: asks
+// for JSON answers (not for a subtitle file).
+static void jf_headers_ex(char *dst, size_t len, int json)
 {
 	int n = snprintf(dst, len, "Authorization: MediaBrowser Client=\"MiSTer MediaCenter\", Device=\"MiSTer\", DeviceId=\"%s\", Version=\"%s\"",
 		jf_devid, MC_BUILD);
 	if (jf_token[0] && n > 0 && (size_t)n < len) n += snprintf(dst + n, len - n, ", Token=\"%s\"", jf_token);
-	if (n > 0 && (size_t)n < len) snprintf(dst + n, len - n, "\r\nAccept: application/json\r\n");
+	if (n > 0 && (size_t)n < len) snprintf(dst + n, len - n, json ? "\r\nAccept: application/json\r\n" : "\r\n");
+}
+
+static void jf_headers(char *dst, size_t len)
+{
+	jf_headers_ex(dst, len, 1);
 }
 
 // Options for FFmpeg's http: the header and a time limit, for the requests
@@ -252,13 +261,23 @@ static void jf_set_opts(AVDictionary **o)
 // method "GET", "POST" (body: JSON text) or "DELETE" on path ("/Users/...").
 // Returns the answer (to free), NULL on an error (*err: FFmpeg's code, for
 // example AVERROR_HTTP_UNAUTHORIZED or AVERROR_HTTP_NOT_FOUND).
-static char *jf_http(const char *method, const char *path, const char *body, int *err)
+// jf_http_ex, for another thread: cb stops the request, timeout_us is its
+// time limit, and the answer is a file rather than JSON.
+static char *jf_http_ex(const char *method, const char *path, const char *body, int *err, const AVIOInterruptCB *cb,
+	int64_t timeout_us)
 {
 	jf_net_init();
 	char url[1024];
 	snprintf(url, sizeof(url), "%s%s", jf_server, path);
 	AVDictionary *o = NULL;
 	jf_set_opts(&o);
+	if (cb)
+	{
+		char h[512];
+		jf_headers_ex(h, sizeof(h), 0);
+		av_dict_set(&o, "headers", h, 0);
+		av_dict_set_int(&o, "rw_timeout", timeout_us, 0);
+	}
 	if (strcmp(method, "GET")) av_dict_set(&o, "method", method, 0);
 	if (!strcmp(method, "POST"))
 	{
@@ -274,16 +293,17 @@ static char *jf_http(const char *method, const char *path, const char *body, int
 		free(hex);
 	}
 	AVIOContext *pb = NULL;
-	int r = avio_open2(&pb, url, AVIO_FLAG_READ, NULL, &o);
+	int r = avio_open2(&pb, url, AVIO_FLAG_READ, cb, &o);
 	av_dict_free(&o);
 	if (err) *err = r < 0 ? r : 0;
 	if (r < 0) return NULL;
 	size_t cap = 65536, len = 0;
 	char *buf = (char *)malloc(cap);
 	// A reply with no body (204 to a report) makes FFmpeg print
-	// "Stream ends prematurely": harmless, kept out of the log.
+	// "Stream ends prematurely": harmless, kept out of the log (not from
+	// another thread: the level is the whole player's).
 	int log_level = av_log_get_level();
-	av_log_set_level(AV_LOG_FATAL);
+	if (!cb) av_log_set_level(AV_LOG_FATAL);
 	while (buf)
 	{
 		if (cap - len < 16384)
@@ -298,9 +318,14 @@ static char *jf_http(const char *method, const char *path, const char *body, int
 		len += n;
 	}
 	avio_closep(&pb);
-	av_log_set_level(log_level);
+	if (!cb) av_log_set_level(log_level);
 	if (buf) buf[len] = 0;
 	return buf;
+}
+
+static char *jf_http(const char *method, const char *path, const char *body, int *err)
+{
+	return jf_http_ex(method, path, body, err, NULL, 0);
 }
 
 // The answer of a request as a tree; the text stays with the tree (in the
@@ -965,6 +990,125 @@ static int jf_ask_resume(const char *title, double ticks)
 	}
 }
 
+// --- Subtitles from the server ----------------------------------------------
+// The player reads text tracks inside the file it receives (subs.c), but
+// not a subtitle file beside the video on the server (film.srt), nor any
+// subtitle of a video the server converts (its HLS carries none). Jellyfin
+// gives each text subtitle as an SRT file
+// (/Videos/{id}/{source}/Subtitles/{index}/0/Stream.srt): a thread fetches
+// those while the video plays (taking a track out of a big file can take
+// the server several seconds the first time) and hands them to subs.c.
+// Pictures (PGS, VobSub) are not fetched: they cannot be shown as text.
+
+typedef struct
+{
+	int index;    // the stream's Index in MediaStreams
+	char lang[8]; // ita, eng... ("" unknown)
+	char ext;     // a file beside the video
+	char def;     // marked default or forced
+} jf_sub_t;
+
+static struct
+{
+	char id[64], src[64];
+	jf_sub_t s[SUB_TRACKS];
+	int n;
+	volatile int stop;
+	int running;
+	pthread_t th;
+} jf_subs;
+
+static int jf_sub_is_text(jv *s)
+{
+	static const char *const text[] = { "subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "text", "smi", "sami",
+		"microdvd", "sub", NULL };
+	double t = jv_num(s, "IsTextSubtitleStream", -1);
+	if (t >= 0) return t > 0;
+	return jf_in(jv_str(s, "Codec"), text);
+}
+
+// The subtitles to fetch for this title: the files beside the video, and
+// when the server converts it the tracks inside the file too.
+static void jf_sub_list(jv *src, const char *id, const char *src_id, int direct)
+{
+	memset(&jf_subs, 0, sizeof(jf_subs));
+	snprintf(jf_subs.id, sizeof(jf_subs.id), "%s", id);
+	snprintf(jf_subs.src, sizeof(jf_subs.src), "%s", src_id);
+	jv *streams = src ? jv_get(src, "MediaStreams") : NULL;
+	int ext_n = 0;
+	// the files beside the video first (they start as film.srt does), then the tracks
+	for (int pass = 0; pass < 2; pass++)
+		for (jv *s = streams ? streams->c : NULL; s; s = s->nx)
+		{
+			if (strcmp(jv_str(s, "Type"), "Subtitle")) continue;
+			int ext = jv_num(s, "IsExternal", 0) != 0;
+			if (ext != !pass) continue;
+			if (!ext && direct) continue; // the player reads it in the file
+			if (!jf_sub_is_text(s))
+			{
+				printf("mediacenter: Jellyfin: subtitle stream %d (%s) is pictures: not shown\n", (int)jv_num(s, "Index", -1),
+					jv_str(s, "Codec"));
+				continue;
+			}
+			if (jf_subs.n >= SUB_TRACKS) break;
+			jf_sub_t *t = &jf_subs.s[jf_subs.n++];
+			t->index = (int)jv_num(s, "Index", -1);
+			const char *l = jv_str(s, "Language");
+			snprintf(t->lang, sizeof(t->lang), "%s", strcmp(l, "und") ? l : "");
+			t->ext = (char)ext;
+			t->def = jv_num(s, "IsDefault", 0) || jv_num(s, "IsForced", 0);
+			ext_n += ext;
+		}
+	if (jf_subs.n) printf("mediacenter: Jellyfin: %d subtitles to fetch from the server (%d files beside the video)\n", jf_subs.n, ext_n);
+}
+
+static int jf_sub_interrupt(void *o)
+{
+	(void)o;
+	return jf_subs.stop || quit_requested;
+}
+
+static void *jf_sub_thread(void *arg)
+{
+	(void)arg;
+	AVIOInterruptCB cb = { jf_sub_interrupt, NULL };
+	for (int i = 0; i < jf_subs.n && !jf_subs.stop; i++)
+	{
+		const jf_sub_t *t = &jf_subs.s[i];
+		char path[256], name[64];
+		snprintf(path, sizeof(path), "/Videos/%s/%s/Subtitles/%d/0/Stream.srt", jf_subs.id, jf_subs.src, t->index);
+		int err = 0;
+		int64_t t0 = av_gettime_relative();
+		char *text = jf_http_ex("GET", path, NULL, &err, &cb, 120000000);
+		if (jf_subs.stop) { free(text); break; }
+		if (!text)
+		{
+			printf("mediacenter: Jellyfin: subtitle stream %d not received (%s)\n", t->index, jf_err_text(err));
+			continue;
+		}
+		snprintf(name, sizeof(name), "Jellyfin stream %d%s%s (%.1f s).srt", t->index, t->lang[0] ? " " : "", t->lang,
+			(av_gettime_relative() - t0) / 1e6);
+		sub_late_add(text, strlen(text), name, t->lang, t->ext, t->def);
+		free(text);
+	}
+	return NULL;
+}
+
+static void jf_sub_start(void)
+{
+	if (!jf_subs.n) return;
+	jf_subs.stop = 0;
+	jf_subs.running = !pthread_create(&jf_subs.th, NULL, jf_sub_thread, NULL);
+}
+
+static void jf_sub_stop(void)
+{
+	if (!jf_subs.running) return;
+	jf_subs.stop = 1;
+	pthread_join(jf_subs.th, NULL);
+	jf_subs.running = 0;
+}
+
 static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 {
 	char path[512], old[512];
@@ -991,6 +1135,8 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 	snprintf(name, sizeof(name), "%s", jv_str(d, "Name"));
 	snprintf(series, sizeof(series), "%s", jv_str(d, "SeriesName"));
 	int idx = (int)jv_num(d, "IndexNumber", -1), par = (int)jv_num(d, "ParentIndexNumber", -1);
+	if (!audio) jf_sub_list(src, it->id, src_id, direct);
+	else jf_subs.n = 0;
 	jf_free(d);
 	unsigned r32 = (unsigned)rand() ^ (unsigned)time(NULL);
 	snprintf(session, sizeof(session), "%08x%s", r32, jf_devid + 8);
@@ -1066,11 +1212,13 @@ static int jf_play(const jf_item_t *it, int in_playlist, int ask)
 	snprintf(disp, sizeof(disp), "Jellyfin%s%s/%s", cseries[0] ? ": " : "", cseries, clean);
 
 	jf_report("", it->id, src_id, session, start, direct);
+	if (!audio) jf_sub_start();
 	native_retry();
 	native_fb = !mc.audio_only && !getenv("MC_ARMSCALE");
 	aui_path = disp;
 	play_from = start;
 	int r = media_play(in_playlist);
+	jf_sub_stop();
 	// Stop takes the video back to the start: the place it had then
 	double pos = stop_pos >= 0 ? stop_pos : mc.clock;
 	aui_path = NULL;

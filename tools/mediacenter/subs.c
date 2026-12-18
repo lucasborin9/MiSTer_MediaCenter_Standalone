@@ -7,6 +7,8 @@
 // - Tracks inside the file: SRT, ASS/SSA and WebVTT in MKV, mov_text in MP4.
 //   Their packets come with the video and sound (decode_step) and are kept
 //   as they arrive.
+// - Tracks read by another thread after the video opened (sub_late_add):
+//   the subtitles of a Jellyfin title, fetched from the server as SRT.
 // Only the text is shown: no colours, positions or effects. The lines are
 // drawn on the layer of the controls (ovl_a/ovl_v), so they also show on
 // the accelerator's pictures, where the core blends that layer, and on the
@@ -36,9 +38,13 @@ typedef struct
 	int n, cap;
 } sub_track_t;
 
+static void sub_update_label(void);
+static void sub_late_clear(void);
+
 static sub_track_t sub_tr[SUB_TRACKS];
 static int sub_n;        // tracks
 static int sub_cur = -1; // track shown, -1 off
+static int sub_chosen;   // A pressed in this video: tracks arriving later do not switch on
 static char sub_label[48];
 static char sub_shown[SUB_TEXT * 2] = "\1"; // the text in the layer ("\1": something else)
 
@@ -65,6 +71,8 @@ static void sub_free(void)
 	memset(sub_tr, 0, sizeof(sub_tr));
 	sub_n = 0;
 	sub_cur = -1;
+	sub_chosen = 0;
+	sub_late_clear(); // what the other thread read for the video before
 	ovl_band(-1); // the controls' band for what plays next
 }
 
@@ -264,6 +272,30 @@ static void sub_parse_ass(sub_track_t *tr, char *buf, int utf8)
 	}
 }
 
+// A whole subtitle file in buf (len bytes, buf[len] = 0, changed while read)
+// into *tr: name for the log, ".ass"/".ssa" at its end for ASS. Returns 0,
+// -1 when nothing was read.
+static int sub_parse_text(sub_track_t *tr, char *buf, size_t len, const char *name, const char *lang)
+{
+	char *s = buf;
+	if (len >= 3 && !memcmp(s, "\xEF\xBB\xBF", 3)) { s += 3; len -= 3; }
+	if (len >= 2 && (!memcmp(s, "\xFF\xFE", 2) || !memcmp(s, "\xFE\xFF", 2)))
+	{
+		fprintf(stderr, "mediacenter: subtitles %s in UTF-16: not read\n", name);
+		return -1;
+	}
+	int utf8 = sub_valid_utf8((const unsigned char *)s, len);
+	memset(tr, 0, sizeof(*tr));
+	tr->stream = -1;
+	snprintf(tr->lang, sizeof(tr->lang), "%s", lang ? lang : "");
+	const char *ext = strrchr(name, '.');
+	if (ext && (!strcasecmp(ext, ".ass") || !strcasecmp(ext, ".ssa"))) sub_parse_ass(tr, s, utf8);
+	else sub_parse_srt(tr, s, utf8);
+	if (!tr->n) { free(tr->cue); memset(tr, 0, sizeof(*tr)); return -1; }
+	printf("mediacenter: subtitles %s: %d lines%s\n", name, tr->n, utf8 ? "" : " (Windows encoding)");
+	return 0;
+}
+
 static int sub_load_file(const char *path, const char *lang)
 {
 	if (sub_n >= SUB_TRACKS) return -1;
@@ -278,27 +310,87 @@ static int sub_load_file(const char *path, const char *lang)
 	size_t len = fread(buf, 1, (size_t)sz, f);
 	fclose(f);
 	buf[len] = 0;
-	char *s = buf;
-	if (len >= 3 && !memcmp(s, "\xEF\xBB\xBF", 3)) { s += 3; len -= 3; }
-	if (len >= 2 && (!memcmp(s, "\xFF\xFE", 2) || !memcmp(s, "\xFE\xFF", 2)))
-	{
-		fprintf(stderr, "mediacenter: subtitles %s in UTF-16: not read\n", path);
-		free(buf);
-		return -1;
-	}
-	int utf8 = sub_valid_utf8((const unsigned char *)s, len);
-	sub_track_t *tr = &sub_tr[sub_n];
-	memset(tr, 0, sizeof(*tr));
-	tr->stream = -1;
-	snprintf(tr->lang, sizeof(tr->lang), "%s", lang);
-	const char *ext = strrchr(path, '.');
-	if (ext && (!strcasecmp(ext, ".ass") || !strcasecmp(ext, ".ssa"))) sub_parse_ass(tr, s, utf8);
-	else sub_parse_srt(tr, s, utf8);
+	int r = sub_parse_text(&sub_tr[sub_n], buf, len, path, lang);
 	free(buf);
-	if (!tr->n) { free(tr->cue); memset(tr, 0, sizeof(*tr)); return -1; }
-	printf("mediacenter: subtitles %s: %d lines%s\n", path, tr->n, utf8 ? "" : " (Windows encoding)");
-	sub_n++;
-	return 0;
+	if (!r) sub_n++;
+	return r;
+}
+
+// Tracks that come after the video opened, read by another thread (the
+// subtitles of a Jellyfin title, from the server): kept here until the
+// player's loop takes them (sub_poll). ext: a subtitle file beside the
+// video, started as film.srt is; otherwise def says whether it starts.
+static pthread_mutex_t sub_late_mx = PTHREAD_MUTEX_INITIALIZER;
+static sub_track_t sub_late[SUB_TRACKS];
+static char sub_late_ext[SUB_TRACKS];
+static int sub_late_n;
+
+static void sub_late_clear(void)
+{
+	pthread_mutex_lock(&sub_late_mx);
+	for (int i = 0; i < sub_late_n; i++)
+	{
+		for (int k = 0; k < sub_late[i].n; k++) free(sub_late[i].cue[k].text);
+		free(sub_late[i].cue);
+	}
+	memset(sub_late, 0, sizeof(sub_late));
+	sub_late_n = 0;
+	pthread_mutex_unlock(&sub_late_mx);
+}
+
+// From the other thread: a subtitle file's text (buf, len, buf[len] = 0).
+static void sub_late_add(char *buf, size_t len, const char *name, const char *lang, int ext, int def)
+{
+	sub_track_t tr;
+	if (sub_parse_text(&tr, buf, len, name, lang)) return;
+	tr.def = def;
+	pthread_mutex_lock(&sub_late_mx);
+	if (sub_late_n < SUB_TRACKS)
+	{
+		sub_late_ext[sub_late_n] = (char)ext;
+		sub_late[sub_late_n++] = tr;
+		tr.cue = NULL;
+		tr.n = 0;
+	}
+	pthread_mutex_unlock(&sub_late_mx);
+	for (int k = 0; k < tr.n; k++) free(tr.cue[k].text);
+	free(tr.cue);
+}
+
+// In the player's loop: the tracks that arrived join the others; the first
+// that would have started at the open starts, unless A was pressed.
+static void sub_poll(void)
+{
+	if (!sub_late_n || pthread_mutex_trylock(&sub_late_mx)) return;
+	const char *want = getenv("MC_SUB_LANG");
+	int added = 0;
+	for (int i = 0; i < sub_late_n; i++)
+	{
+		if (sub_n >= SUB_TRACKS)
+		{
+			for (int k = 0; k < sub_late[i].n; k++) free(sub_late[i].cue[k].text);
+			free(sub_late[i].cue);
+			continue;
+		}
+		sub_track_t *tr = &sub_tr[sub_n];
+		*tr = sub_late[i];
+		int on;
+		if (want && !strcasecmp(want, "off")) on = 0;
+		else if (want && want[0]) on = tr->lang[0] ? lang_is(tr->lang, want) : sub_late_ext[i];
+		else on = sub_late_ext[i] || tr->def;
+		if (on && sub_cur < 0 && !sub_chosen) sub_cur = sub_n;
+		sub_n++;
+		added = 1;
+	}
+	memset(sub_late, 0, sizeof(sub_late));
+	sub_late_n = 0;
+	pthread_mutex_unlock(&sub_late_mx);
+	if (added)
+	{
+		printf("mediacenter: subtitles: %d tracks, now %d\n", sub_n, sub_cur + 1);
+		sub_update_label();
+		sub_shown[0] = 1;
+	}
 }
 
 // External files with the video's name: film.srt, film.ita.srt...
@@ -479,6 +571,7 @@ static void sub_update_label(void)
 static void sub_next(void)
 {
 	if (!sub_n) return;
+	sub_chosen = 1;
 	sub_cur = sub_cur + 1 >= sub_n ? -1 : sub_cur + 1;
 	sub_update_label();
 	printf("mediacenter: subtitles: %d\n", sub_cur + 1);
