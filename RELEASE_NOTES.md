@@ -1,6 +1,12 @@
 > Developed with the help of AI (Anthropic's Claude).
 
-**MMC_Core 1.2: now with Live TV.** The core (`MMC_Core_20261211.rbf`) is the same as in 1.0 and 1.1; only the player changed.
+**MMC_Core 1.2.1: Jellyfin subtitles.** A fix for 1.2; the core (`MMC_Core_20261211.rbf`) is unchanged, only the player changed.
+
+- **Subtitles on Jellyfin:** subtitle files next to the video on the server (`film.srt`, `film.eng.srt`...) now show up; before, they never reached the player. Videos that the server converts (HEVC, 10-bit, above DVD size) now have their subtitles too, both separate files and tracks inside the file. They come from the server in the background, so they may appear a moment after the picture. Y (or down) switches between them as before. Picture subtitles (PGS, VobSub) still can't be shown.
+
+**Updating from 1.0, 1.1 or 1.2:** Update All does it; or replace `MMC_Core/mediacenter_core` with the one in the zip. No need to run the setup script again.
+
+**What 1.2 brought: Live TV.**
 
 - **Live TV:** a new source in the source list with old television as channels, like a cable box, from three free services on the internet:
   - **Back When** ([backwhen.stream](https://backwhen.stream/tv)): channels of old TV shows, with their vintage commercials, on a real schedule.
@@ -14,8 +20,6 @@
 - **X always leaves:** if the player ever stops answering (a server that stalls, a drive that hangs), pressing X still gets you out: after 6 s without an answer the player closes and the MiSTer menu comes back, with no need to reboot.
 
 Some Live TV channels take longer to tune or don't open: the Internet Archive serves the files, and some of its servers are slow or refuse a file at times. These services have no official interface for other players, so a channel may stop working.
-
-**Updating from 1.0 or 1.1:** Update All does it; or replace `MMC_Core/mediacenter_core` with the one in the zip. No need to run the setup script again.
 
 **What 1.1 brought:**
 
