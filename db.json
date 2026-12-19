@@ -1,11 +1,11 @@
 {
   "v": 1,
   "db_id": "mister_mediacenter_standalone",
-  "timestamp": 1797342988,
+  "timestamp": 1797644107,
   "files": {
     "MMC_Core/mediacenter_core": {
-      "hash": "c8d3ce47f13b361d580c454a8c4e8827",
-      "size": 5576516,
+      "hash": "e728edaf2a0819f7ce05531d1c15ef54",
+      "size": 5580620,
       "url": "https://raw.githubusercontent.com/lucasborin9/MiSTer_MediaCenter_Standalone/db/MMC_Core/mediacenter_core"
     },
     "MMC_Core/mmc_core_helper.sh": {
